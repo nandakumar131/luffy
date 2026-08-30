@@ -1,0 +1,1213 @@
+# Luffy
+
+Luffy is a local, terminal-based personal assistant powered by [Ollama](https://ollama.com/).
+
+The project is intentionally small and local-first. The language model runs through a local Ollama server, Luffy renders responses directly in the terminal, and additional capabilities are exposed through explicitly configured local scripts rather than unrestricted shell access.
+
+## Current capabilities
+
+- Interactive terminal chat with a local LLM
+- Streaming responses rendered as rich Markdown
+- Terminal colors, headings, lists, tables, inline code, and syntax-highlighted code blocks
+- A `Working...` spinner while the model or a tool is producing a result
+- In-process multi-turn conversation history
+- Ollama health/model checks
+- TOML configuration from `~/.config/luffy/luffy.toml`
+- Dynamic Ollama tools generated from `[[scripts]]` entries in the config file
+- Typed and validated script arguments
+- Script timeout and output-size limits
+- Script exit status, stdout, and stderr returned separately to the model
+- No arbitrary shell execution: Luffy only executes commands explicitly configured as tools
+
+The embedding model is installed and configured now, but local notes/RAG search is a later milestone.
+
+---
+
+## Architecture
+
+```text
+                         Terminal
+                            |
+                            v
+                    +---------------+
+                    |   Luffy CLI   |
+                    |     Rich      |
+                    +-------+-------+
+                            |
+                            v
+                    +---------------+
+                    |  Luffy Agent  |
+                    | conversation  |
+                    |  tool loop    |
+                    +-------+-------+
+                            |
+                    +-------+-------+
+                    |               |
+                    v               v
+              +-----------+   +-------------+
+              |  Ollama   |   | ToolRegistry|
+              |           |   |             |
+              | qwen3.8   |   | [[scripts]] |
+              +-----------+   +------+------+ 
+                                      |
+                                      v
+                               configured local
+                                   commands
+```
+
+A normal request is sent to `qwen3.8:27b`. If the model needs current machine information that is available through a configured tool, it asks Luffy to invoke that tool. Luffy validates the arguments, executes the configured command without a shell, returns the result to the model, and then streams the model's final answer to the terminal.
+
+---
+
+# Prerequisites
+
+## Supported development environment
+
+The current development setup targets macOS and Linux.
+
+You need:
+
+- Python 3.11 or newer
+- Git
+- Ollama
+- Enough disk and memory to run `qwen3.8:27b`
+
+Python 3.11+ is required because Luffy uses the standard-library `tomllib` module to read `luffy.toml`.
+
+The default chat model, `qwen3.8:27b`, is approximately 18 GB in Ollama. The embedding model, `qwen3-embedding:0.6b`, is approximately 639 MB. Leave additional free disk space for Ollama metadata/cache and development environments.
+
+Luffy currently defaults to a 16K context window rather than the model's maximum context size to keep local memory usage more reasonable.
+
+---
+
+# 1. Install Ollama
+
+Official Ollama download page:
+
+https://ollama.com/download
+
+## macOS
+
+Ollama currently requires macOS 14 Sonoma or newer.
+
+You can install the Ollama application from the official download page, or use the official install script:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+Verify the installation:
+
+```bash
+ollama --version
+```
+
+## Linux
+
+Install using Ollama's official installer:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+Verify:
+
+```bash
+ollama --version
+```
+
+## Start the Ollama server
+
+Depending on how Ollama was installed, the local service may already be running.
+
+Check the local API:
+
+```bash
+curl http://127.0.0.1:11434/api/version
+```
+
+If the API is not reachable, start Ollama manually:
+
+```bash
+ollama serve
+```
+
+The default Luffy configuration expects Ollama at:
+
+```text
+http://127.0.0.1:11434
+```
+
+---
+
+# 2. Pull the required models
+
+Luffy currently uses two models.
+
+## Chat / agent model
+
+```bash
+ollama pull qwen3.8:27b
+```
+
+This is the main model used for conversation, reasoning, Markdown responses, and tool selection.
+
+Model page:
+
+https://ollama.com/library/qwen3.8:27b
+
+## Embedding model
+
+```bash
+ollama pull qwen3-embedding:0.6b
+```
+
+This model is reserved for local notes semantic search/RAG. It is configured now even though the notes feature is not implemented yet.
+
+Model page:
+
+https://ollama.com/library/qwen3-embedding:0.6b
+
+## Verify both models
+
+```bash
+ollama list
+```
+
+You should see entries similar to:
+
+```text
+NAME                       SIZE
+qwen3.8:27b                ~18 GB
+qwen3-embedding:0.6b       ~639 MB
+```
+
+## Smoke-test the chat model
+
+```bash
+ollama run qwen3.8:27b
+```
+
+Then enter something simple:
+
+```text
+Reply with exactly: Luffy ready
+```
+
+Exit the Ollama REPL with:
+
+```text
+/bye
+```
+
+## Smoke-test embeddings
+
+```bash
+curl -s http://127.0.0.1:11434/api/embed \
+  -d '{
+    "model": "qwen3-embedding:0.6b",
+    "input": "Luffy embedding test"
+  }'
+```
+
+A successful response contains an `embeddings` array.
+
+---
+
+# 3. Clone the project
+
+Clone this repository and enter the repository root:
+
+```bash
+git clone <repository-url>
+cd luffy
+```
+
+If you already have the source locally, just `cd` into the project directory.
+
+The repository should contain a `pyproject.toml` and a `src/luffy/` package.
+
+---
+
+# 4. Create a Python virtual environment
+
+Using a virtual environment is strongly recommended.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Verify that the virtual environment is active:
+
+```bash
+which python
+python --version
+```
+
+The Python path should point inside the project `.venv` directory.
+
+For example:
+
+```text
+/path/to/luffy/.venv/bin/python
+```
+
+---
+
+# 5. Install Luffy for development
+
+The project uses `setuptools` as its build backend.
+
+A normal development install is:
+
+```bash
+python -m pip install --upgrade pip setuptools
+python -m pip install -e .
+```
+
+The `-e` flag installs Luffy in editable mode. Changes under `src/luffy/` are therefore picked up without reinstalling the package after every source edit.
+
+The main runtime Python dependencies are:
+
+- `ollama` — Python client for the local Ollama API
+- `rich` — terminal Markdown rendering, colors, live updates, and spinners
+
+Verify the installation:
+
+```bash
+which luffy
+```
+
+Then run:
+
+```bash
+luffy
+```
+
+---
+
+## Development install when pip uses a private package index
+
+Some development machines configure pip globally to use a company/private PyPI mirror. If that mirror does not provide Luffy's build/runtime dependencies, `pip install -e .` may fail while trying to install `setuptools`, `ollama`, or `rich`.
+
+If direct public PyPI access is allowed in your environment, install the required dependencies explicitly:
+
+```bash
+python -m pip install \
+  --index-url https://pypi.org/simple \
+  setuptools ollama rich
+```
+
+Then install the local Luffy package without creating a separate isolated build environment and without resolving dependencies again:
+
+```bash
+python -m pip install \
+  --no-build-isolation \
+  --no-deps \
+  -e .
+```
+
+Why these flags are useful:
+
+- `--no-build-isolation` tells pip to use the already-installed `setuptools` in the active venv.
+- `--no-deps` prevents pip from trying to resolve `ollama` and `rich` against the configured private index again.
+
+If you see:
+
+```text
+BackendUnavailable: Cannot import 'setuptools.build_meta'
+```
+
+install `setuptools` in the active virtual environment first:
+
+```bash
+python -m pip install \
+  --index-url https://pypi.org/simple \
+  setuptools
+```
+
+---
+
+# 6. Configure Luffy
+
+Luffy reads configuration from:
+
+```text
+~/.config/luffy/luffy.toml
+```
+
+Create the directory:
+
+```bash
+mkdir -p ~/.config/luffy
+```
+
+Create `~/.config/luffy/luffy.toml`:
+
+```toml
+[ollama]
+host = "http://127.0.0.1:11434"
+
+[models]
+chat = "qwen3.8:27b"
+embedding = "qwen3-embedding:0.6b"
+
+[generation]
+context_length = 16384
+temperature = 0.2
+think = false
+
+[agent]
+max_tool_rounds = 5
+
+[tools]
+timeout = 15
+max_output_chars = 50000
+```
+
+If the file does not exist, Luffy uses its built-in defaults.
+
+Configuration is currently loaded at startup. Restart Luffy after changing `luffy.toml`.
+
+---
+
+# 7. Start Luffy
+
+Make sure Ollama is running and the virtual environment is active:
+
+```bash
+source .venv/bin/activate
+luffy
+```
+
+The prompt looks like:
+
+```text
+luffy ›
+```
+
+There is intentionally no separate assistant label before each answer. Luffy renders the response directly below the input.
+
+While the model is reasoning or a configured tool is running, the terminal displays a spinner similar to:
+
+```text
+⠹ Working...
+```
+
+When the first answer content arrives, Luffy switches to live Rich Markdown rendering.
+
+---
+
+# 8. Built-in CLI commands
+
+Use:
+
+```text
+/help
+```
+
+to show the commands available in your current build.
+
+The current command set includes:
+
+```text
+/help      Show help
+/model     Show model and runtime configuration
+/health    Check Ollama connectivity and required models
+/tools     Show configured script tools
+/clear     Clear the current in-memory conversation
+/quit      Exit Luffy
+```
+
+## Health check
+
+After initial setup, run:
+
+```text
+luffy › /health
+```
+
+A healthy setup should confirm:
+
+- Ollama is reachable
+- `qwen3.8:27b` is installed
+- `qwen3-embedding:0.6b` is installed
+
+## Model/config check
+
+```text
+luffy › /model
+```
+
+This is useful when debugging a configuration mismatch.
+
+## Clear conversation history
+
+```text
+luffy › /clear
+```
+
+Conversation history is currently in memory only. Exiting Luffy discards the conversation.
+
+---
+
+# 9. Configuring local scripts as tools
+
+One of Luffy's main design goals is to make existing local scripts usable by the LLM without giving the model arbitrary shell access.
+
+Every enabled `[[scripts]]` entry in `luffy.toml` becomes an Ollama function/tool.
+
+## Simple no-argument tool
+
+Add this to `~/.config/luffy/luffy.toml`:
+
+```toml
+[[scripts]]
+name = "system_info"
+description = """
+Get information about the operating system, kernel, and architecture
+of the machine running Luffy.
+"""
+command = ["/usr/bin/uname", "-a"]
+```
+
+Restart Luffy and check:
+
+```text
+luffy › /tools
+```
+
+You should see `system_info`.
+
+Then ask:
+
+```text
+luffy › what operating system and CPU architecture is this machine using?
+```
+
+Qwen can decide to call `system_info`, Luffy executes `/usr/bin/uname -a`, returns the result to the model, and the model produces the final human-readable response.
+
+---
+
+## Tool with a positional argument
+
+```toml
+[[scripts]]
+name = "disk_usage"
+description = """
+Get filesystem disk usage for a local path.
+"""
+command = ["/bin/df", "-h"]
+
+[[scripts.arguments]]
+name = "path"
+type = "string"
+description = "Filesystem path to inspect"
+required = true
+```
+
+A model tool call equivalent to:
+
+```text
+disk_usage(path="/")
+```
+
+executes:
+
+```bash
+/bin/df -h /
+```
+
+---
+
+## Tool with a flag argument
+
+```toml
+[[scripts]]
+name = "cluster_status"
+description = """
+Get the current status of a configured cluster.
+"""
+command = ["~/bin/cluster-status"]
+timeout = 30
+
+[[scripts.arguments]]
+name = "cluster"
+type = "string"
+description = "Cluster name"
+required = true
+flag = "--cluster"
+```
+
+A tool call equivalent to:
+
+```text
+cluster_status(cluster="example")
+```
+
+executes:
+
+```bash
+~/bin/cluster-status --cluster example
+```
+
+Luffy expands `~` in configured command elements. Prefer an absolute path or `~/...` for custom scripts.
+
+---
+
+## Optional arguments
+
+Set:
+
+```toml
+required = false
+```
+
+or omit `required` entirely.
+
+The argument is only appended when the model supplies it.
+
+---
+
+## Enumerated arguments
+
+Use `enum` when a script supports a known set of values:
+
+```toml
+[[scripts.arguments]]
+name = "format"
+type = "string"
+description = "Output format"
+required = false
+enum = ["short", "full"]
+flag = "--format"
+```
+
+Luffy rejects tool calls with values outside the configured enum before invoking the command.
+
+---
+
+## Supported argument types
+
+Currently supported:
+
+```text
+string
+integer
+number
+boolean
+```
+
+Example integer:
+
+```toml
+[[scripts.arguments]]
+name = "limit"
+type = "integer"
+required = false
+flag = "--limit"
+```
+
+Example boolean flag:
+
+```toml
+[[scripts.arguments]]
+name = "verbose"
+type = "boolean"
+required = false
+flag = "--verbose"
+```
+
+For a boolean argument with a flag, the flag is appended only when the value is `true`.
+
+---
+
+## Per-script timeout
+
+Global default:
+
+```toml
+[tools]
+timeout = 15
+```
+
+Override it for a specific script:
+
+```toml
+[[scripts]]
+name = "slow_report"
+description = "Generate a local report"
+command = ["~/bin/slow-report"]
+timeout = 60
+```
+
+If the process exceeds the timeout, Luffy terminates the call and returns an error result to the model.
+
+---
+
+## Disable a tool without deleting it
+
+```toml
+[[scripts]]
+name = "system_info"
+description = "Get local system information"
+command = ["/usr/bin/uname", "-a"]
+enabled = false
+```
+
+Disabled scripts are not advertised to the model and do not appear in `/tools`.
+
+---
+
+# 10. What format should a script print?
+
+Scripts do **not** need to produce JSON.
+
+Any normal stdout is accepted:
+
+```text
+cluster    nodes    used
+alpha      120      71%
+```
+
+JSON is also fine:
+
+```json
+{
+  "cluster": "alpha",
+  "nodes": 120,
+  "used_pct": 71
+}
+```
+
+Luffy captures the process result and wraps it internally in a structure containing fields equivalent to:
+
+```json
+{
+  "ok": true,
+  "exit_code": 0,
+  "stdout": "...",
+  "stderr": ""
+}
+```
+
+This allows the model to distinguish successful stdout from an error message or non-zero exit code.
+
+Use JSON when a script naturally returns structured data, but do not rewrite existing scripts solely for Luffy. Plain text and terminal-style tables are valid tool output.
+
+---
+
+# 11. Script/tool security model
+
+Luffy deliberately does **not** provide the model with a generic shell tool.
+
+Configured commands are executed using an argument vector and `shell=False`.
+
+Conceptually:
+
+```python
+subprocess.run(
+    argv,
+    shell=False,
+    ...,
+)
+```
+
+This means model-generated argument values are passed directly to the configured executable rather than interpreted as shell syntax.
+
+For example, Luffy does not transform model output into:
+
+```bash
+sh -c '<model-generated command>'
+```
+
+## Important consequences
+
+Shell syntax inside `command` is not interpreted.
+
+This will **not** behave like a shell pipeline:
+
+```toml
+command = ["ps", "aux", "|", "grep", "python"]
+```
+
+Nor should you use redirects or operators such as:
+
+```text
+|
+>
+>>
+&&
+;
+```
+
+If you need a pipeline or complex shell logic, put it in a script that you control:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+ps aux | grep '[p]ython'
+```
+
+Then configure only that script:
+
+```toml
+command = ["~/bin/python-processes"]
+```
+
+## Only configure trusted scripts
+
+The execution boundary prevents the model from inventing arbitrary executables, but a configured script itself can still do anything the current user account is allowed to do.
+
+At the current stage, configure **read-only tools only**.
+
+Interactive confirmation for mutating/destructive tools is planned but not yet implemented. Do not expose scripts that delete data, deploy software, restart production services, send messages, or otherwise modify external state until confirmation policy is added.
+
+---
+
+# 12. Script output limits
+
+Tool output is included in the LLM conversation, so very large output can waste context and degrade model performance.
+
+Configure the maximum captured output size:
+
+```toml
+[tools]
+max_output_chars = 50000
+```
+
+Output exceeding the limit is truncated before it is returned to the model.
+
+For tools that can return very large datasets, prefer adding filters/arguments to the underlying script rather than increasing this value indefinitely.
+
+---
+
+# 13. Terminal rendering
+
+Luffy uses Rich to render Markdown returned by the model.
+
+This provides terminal-native rendering for:
+
+- headings
+- bold and italic text
+- lists
+- tables
+- inline code
+- fenced code blocks
+- syntax highlighting
+- links
+
+The model continues to produce Markdown. It does not generate ANSI escape sequences directly.
+
+This separation keeps the model response portable while letting the CLI decide how it should look in an interactive terminal.
+
+## Check Rich color detection
+
+If Markdown renders but colors/bold styling are missing, run:
+
+```bash
+python -c 'from rich.console import Console; c=Console(); print("terminal:", c.is_terminal, "colors:", c.color_system); c.print("[bold red]RED BOLD[/] [bright_cyan]CYAN[/]")'
+```
+
+For an interactive terminal you should normally see a non-`None` color system, such as `truecolor`, `256`, or `standard`.
+
+---
+
+# 14. Project layout
+
+The codebase is intentionally small. The current structure is approximately:
+
+```text
+luffy/
+├── pyproject.toml
+├── README.md
+└── src/
+    └── luffy/
+        ├── __init__.py
+        ├── __main__.py
+        ├── agent.py
+        ├── cli.py
+        ├── config.py
+        └── tools/
+            ├── __init__.py
+            ├── registry.py
+            └── scripts.py
+```
+
+## `cli.py`
+
+Owns terminal interaction:
+
+- `luffy ›` prompt
+- slash commands
+- spinner
+- Rich live Markdown rendering
+- user-facing errors
+
+## `agent.py`
+
+Owns the Ollama conversation/agent loop:
+
+- system prompt
+- conversation messages
+- streaming chat calls
+- detecting tool calls
+- executing requested tools through `ToolRegistry`
+- adding tool results back into the conversation
+- continuing until a final model response is produced
+
+## `config.py`
+
+Owns:
+
+- `~/.config/luffy/luffy.toml`
+- defaults
+- TOML parsing
+- validation
+- script definitions
+- script argument definitions
+
+## `tools/registry.py`
+
+Converts configured scripts into Ollama function/tool schemas and maps model tool calls back to the corresponding configured script.
+
+## `tools/scripts.py`
+
+Owns safe process execution:
+
+- argument type validation
+- enum validation
+- positional/flag argument construction
+- `shell=False`
+- process timeout
+- stdout/stderr capture
+- output truncation
+- exit-code handling
+
+---
+
+# 15. Development workflow
+
+Activate the venv whenever opening a new shell:
+
+```bash
+cd /path/to/luffy
+source .venv/bin/activate
+```
+
+Start Ollama if necessary:
+
+```bash
+ollama serve
+```
+
+Run Luffy:
+
+```bash
+luffy
+```
+
+Because Luffy is installed editable, changes under `src/luffy/` should be visible the next time the process starts.
+
+After changing `pyproject.toml` dependencies, reinstall:
+
+```bash
+python -m pip install -e .
+```
+
+After changing `~/.config/luffy/luffy.toml`, restart Luffy because configuration is loaded once at startup.
+
+A basic Python syntax/import sanity check is:
+
+```bash
+python -m compileall src
+```
+
+---
+
+# 16. Troubleshooting
+
+## `luffy: command not found`
+
+Make sure the venv is active:
+
+```bash
+source .venv/bin/activate
+```
+
+Then check:
+
+```bash
+python -m pip show luffy
+which luffy
+```
+
+If needed, reinstall editable:
+
+```bash
+python -m pip install -e .
+```
+
+---
+
+## `Cannot import 'setuptools.build_meta'`
+
+Install setuptools into the active venv:
+
+```bash
+python -m pip install setuptools
+```
+
+If your configured package index does not contain it and public PyPI is allowed:
+
+```bash
+python -m pip install \
+  --index-url https://pypi.org/simple \
+  setuptools
+```
+
+Then:
+
+```bash
+python -m pip install \
+  --no-build-isolation \
+  --no-deps \
+  -e .
+```
+
+---
+
+## pip returns `401`, package not found, or uses an unexpected package index
+
+Check pip configuration:
+
+```bash
+python -m pip config list
+```
+
+Your environment may be configured to use a private package repository.
+
+If public PyPI access is permitted:
+
+```bash
+python -m pip install \
+  --index-url https://pypi.org/simple \
+  setuptools ollama rich
+
+python -m pip install \
+  --no-build-isolation \
+  --no-deps \
+  -e .
+```
+
+---
+
+## Ollama connection refused
+
+Check:
+
+```bash
+curl http://127.0.0.1:11434/api/version
+```
+
+If that fails:
+
+```bash
+ollama serve
+```
+
+Also make sure `[ollama].host` in `luffy.toml` points to the correct server.
+
+---
+
+## Required model is missing
+
+Check:
+
+```bash
+ollama list
+```
+
+Pull the models again if necessary:
+
+```bash
+ollama pull qwen3.8:27b
+ollama pull qwen3-embedding:0.6b
+```
+
+Then run `/health` from Luffy.
+
+---
+
+## A configured script does not appear in `/tools`
+
+Check all of the following:
+
+1. The config is located at `~/.config/luffy/luffy.toml`.
+2. The script uses `[[scripts]]` syntax.
+3. `enabled` is not `false`.
+4. The tool name contains only letters, numbers, and underscores and does not begin with a number.
+5. The command is a TOML array of strings.
+6. Luffy was restarted after the config change.
+
+Example valid tool name:
+
+```toml
+name = "disk_usage"
+```
+
+---
+
+## A script appears to hang
+
+Each configured tool has a timeout.
+
+Globally:
+
+```toml
+[tools]
+timeout = 15
+```
+
+Or per script:
+
+```toml
+timeout = 60
+```
+
+Prefer fixing unexpectedly slow commands rather than using extremely large timeouts.
+
+---
+
+## Shell expansion does not work in a configured command
+
+This is intentional.
+
+Luffy does not execute configured tools through a shell. Environment-variable expansion, pipes, redirects, globbing, command substitution, and shell operators are therefore not available automatically.
+
+Put complex behavior in a trusted script and configure the script path instead.
+
+---
+
+# 17. Privacy and locality
+
+With the default configuration:
+
+- prompts are sent to the local Ollama server at `127.0.0.1`
+- model inference happens locally through Ollama
+- configured scripts execute locally
+- conversation history is held only in the running Luffy process
+
+Luffy itself does not need a cloud LLM API key.
+
+However, configured scripts are ordinary local executables. A script may access the network, cloud services, files, credentials, or other systems if the script itself is written to do so. Review every script before exposing it as a Luffy tool.
+
+Changing `[ollama].host` to a remote server also changes the locality/privacy assumptions.
+
+---
+
+# 18. Current limitations
+
+The project is still early-stage. Current limitations include:
+
+- conversation history is not persisted across launches
+- local notes search is not implemented yet
+- `qwen3-embedding:0.6b` is configured but not yet used by the application
+- tool confirmation policy is not implemented yet
+- tool configuration is loaded only at startup
+- configured scripts are local process tools only
+- no generic arbitrary-shell tool is provided by design
+
+---
+
+# 19. Planned milestones
+
+The intended progression is:
+
+```text
+Local terminal chat
+        |
+        v
+Generic configured script tools
+        |
+        v
+Confirmation for mutating tools
+        |
+        v
+Local notes indexing/search
+        |
+        v
+qwen3-embedding semantic retrieval
+        |
+        v
+Hybrid keyword + semantic notes search
+        |
+        v
+Higher-level personal assistant workflows
+```
+
+For notes, the current direction is to keep everything local and use `qwen3-embedding:0.6b` with a lightweight local index rather than requiring an external vector database.
+
+---
+
+# 20. Quick start
+
+For an already-cloned repository, the shortest complete setup is:
+
+```bash
+# Create the Python environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install Luffy
+python -m pip install --upgrade pip setuptools
+python -m pip install -e .
+
+# Install/pull Ollama models
+ollama pull qwen3.8:27b
+ollama pull qwen3-embedding:0.6b
+
+# Create config
+mkdir -p ~/.config/luffy
+cat > ~/.config/luffy/luffy.toml <<'TOML'
+[ollama]
+host = "http://127.0.0.1:11434"
+
+[models]
+chat = "qwen3.8:27b"
+embedding = "qwen3-embedding:0.6b"
+
+[generation]
+context_length = 16384
+temperature = 0.2
+think = false
+
+[agent]
+max_tool_rounds = 5
+
+[tools]
+timeout = 15
+max_output_chars = 50000
+
+[[scripts]]
+name = "system_info"
+description = "Get the local operating system, kernel, and architecture."
+command = ["/usr/bin/uname", "-a"]
+TOML
+
+# Start Luffy
+luffy
+```
+
+Then verify from inside Luffy:
+
+```text
+luffy › /health
+luffy › /model
+luffy › /tools
+luffy › what operating system is this machine running?
+```
+
+If all four work, the local development environment is ready.

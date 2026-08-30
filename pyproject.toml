@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "luffy-assistant"
+version = "0.0.1"
+description = "Luffy: a local terminal personal assistant powered by Ollama"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "ollama",
+  "rich"
+]
+
+[project.scripts]
+luffy = "luffy.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/luffy"]

@@ -1,0 +1,91 @@
+[ollama]
+host = "http://127.0.0.1:11434"
+
+[models]
+chat = "qwen3.8:27b"
+embedding = "qwen3-embedding:0.6b"
+
+[generation]
+context_length = 16384
+temperature = 0.2
+think = false
+
+[agent]
+max_tool_rounds = 5
+
+[tools]
+timeout = 15
+
+[[scripts]]
+name = "system_info"
+description = """
+Get information about the operating system and kernel of this machine.
+Use this when asked about the current machine, OS, architecture, or kernel.
+"""
+command = ["/usr/bin/uname", "-a"]
+
+[[scripts]]
+name = "date_time"
+description = """
+Get current date and time. 
+Use this when asked about the current date or time.
+"""
+command = ["/bin/date"]
+
+[[scripts]]
+name = "pagerduty"
+description = """
+Get details on pagerduty.
+Use this when asked about current oncall, alert list or open alerts.
+Use oncall as argument when asked about who is oncall.
+Use list as argument when asked about alert list or open alerts.
+"""
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/pagerduty"]
+timeout = 30
+
+[[scripts.arguments]]
+name = "arg"
+type = "string"
+description = "sub-commands"
+required = true
+
+[[scripts]]
+name = "jira"
+description = """
+Get list of jiras assigned.
+Use this when asked about jira list, open jiras.
+The first argument is always list.
+Pass the member or user name as value to --member option.
+For my jiras use --member value as me
+"""
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/jira"]
+timeout = 30
+
+[[scripts.arguments]]
+name = "list"
+type = "string"
+description = "List open jiras"
+required = true
+
+[[scripts.arguments]]
+name = "member"
+type = "string"
+description = "Owner name"
+required = true
+flag = "--member"
+
+[[scripts]]
+name = "hdfs_status"
+description = """
+Get current HDFS status for a cluster.
+Use this when asked about current HDFS cluster capacity or health.
+"""
+command = ["/Users/me/bin/hdfs-status"]
+timeout = 30
+
+[[scripts.arguments]]
+name = "cluster"
+type = "string"
+description = "HDFS cluster name"
+required = true
+flag = "--cluster"
