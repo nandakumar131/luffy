@@ -21,6 +21,15 @@ SUPPORTED_ARGUMENT_TYPES = {
     "boolean",
 }
 
+@dataclass(frozen=True, slots=True)
+class NotesConfig:
+    enabled: bool = False
+    paths: tuple[str, ...] = ()
+    extensions: tuple[str, ...] = (".md",)
+    index_path: str = "~/.config/luffy/notes.db"
+    chunk_max_chars: int = 4000
+    search_limit: int = 6
+    sync_on_startup: bool = True
 
 @dataclass(frozen=True, slots=True)
 class ScriptArgument:
@@ -57,6 +66,10 @@ class Settings:
 
     tool_timeout: int = 15
     max_output_chars: int = 50000
+
+    notes: NotesConfig = field(
+        default_factory=NotesConfig
+    )
 
     scripts: tuple[ScriptConfig, ...] = field(
         default_factory=tuple
@@ -260,6 +273,45 @@ def load_settings(
     agent = _table(config, "agent")
     tools = _table(config, "tools")
 
+    notes_raw = _table(config, "notes")
+    notes = NotesConfig(
+        enabled=bool(
+            notes_raw.get("enabled", False)
+        ),
+        paths=tuple(
+            notes_raw.get("paths", [])
+        ),
+        extensions=tuple(
+            notes_raw.get(
+                "extensions",
+                [".md"],
+            )
+        ),
+        index_path=str(
+            notes_raw.get(
+                "index_path",
+                "~/.config/luffy/notes.db",
+            )
+        ),
+        chunk_max_chars=int(
+            notes_raw.get(
+                "chunk_max_chars",
+                4000,
+            )
+        ),
+        search_limit=int(
+            notes_raw.get(
+                "search_limit",
+                6,
+            )
+        ),
+        sync_on_startup=bool(
+            notes_raw.get(
+                "sync_on_startup",
+                True,
+            )
+        ),
+    )
     tool_timeout = int(
         tools.get("timeout", 15)
     )
@@ -314,4 +366,5 @@ def load_settings(
             )
         ),
         scripts=scripts,
+        notes=notes,
     )

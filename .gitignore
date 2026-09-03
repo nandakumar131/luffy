@@ -16,4 +16,7 @@ Thumbs.db
 # confidential
 private*
 
+# Python
+__pycache__
+
 .envrc

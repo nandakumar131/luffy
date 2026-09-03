@@ -16,6 +16,17 @@ max_tool_rounds = 5
 [tools]
 timeout = 15
 
+[notes]
+enabled = true
+paths = [
+    "/Users/nanda/vault"
+]
+extensions = [".md"]
+index_path = "~/.config/luffy/notes.db"
+chunk_max_chars = 4000
+search_limit = 6
+sync_on_startup = true
+
 [[scripts]]
 name = "system_info"
 description = """
@@ -33,12 +44,29 @@ Use this when asked about the current date or time.
 command = ["/bin/date"]
 
 [[scripts]]
+name = "todo"
+description = """
+Get todo items. 
+Use this when asked about pending todo items.
+"""
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo-all"]
+
+[[scripts]]
+name = "todo_today"
+description = """
+Get todo items that are targed for today. 
+Use this when asked about today todo items.
+"""
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo-today"]
+
+[[scripts]]
 name = "pagerduty"
 description = """
 Get details on pagerduty.
 Use this when asked about current oncall, alert list or open alerts.
 Use oncall as argument when asked about who is oncall.
 Use list as argument when asked about alert list or open alerts.
+Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
 """
 command = ["/Users/nanda.vadivelu/.dotfiles/bin/pagerduty"]
 timeout = 30
@@ -74,6 +102,7 @@ description = "Owner name"
 required = true
 flag = "--member"
 
+# Examples
 [[scripts]]
 name = "hdfs_status"
 description = """

@@ -1,18 +1,51 @@
 from __future__ import annotations
 
+import json
 from typing import Any
+from ollama import Client
 
 from ..config import ScriptConfig, Settings
 from .scripts import execute_script
+from ..notes.search import NotesSearch
 
+NOTES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_notes",
+        "description": (
+            "Search the user's local Obsidian Markdown notes. "
+            "This is the user's primary personal knowledge source. "
+            "Use this proactively before relying on pretrained knowledge "
+            "whenever the question could relate to the user's work, "
+            "projects, systems, decisions, investigations, plans, "
+            "troubleshooting, architecture, previous discussions, "
+            "or anything they may have documented."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "A concise semantic query describing the "
+                        "information to find in the user's notes."
+                    ),
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 class ToolRegistry:
     def __init__(
             self,
             settings: Settings,
+            client: Client,
     ) -> None:
         self.settings = settings
-
+        self._client = client
         self._scripts: dict[
             str,
             ScriptConfig,
@@ -22,11 +55,24 @@ class ToolRegistry:
             dict[str, Any]
         ] = []
 
+        self._notes_search: NotesSearch | None = None
+
+        if settings.notes.enabled:
+            self._register_notes()
+
         for script in settings.scripts:
             if not script.enabled:
                 continue
 
             self._register_script(script)
+
+    def _register_notes(self) -> None:
+        self._notes_search = NotesSearch(
+            settings=self.settings,
+            client=self._client,
+        )
+
+        self._schemas.append(NOTES_TOOL)
 
     def _register_script(
             self,
@@ -110,6 +156,9 @@ class ToolRegistry:
             name: str,
             arguments: dict[str, Any],
     ) -> str:
+        if name == "search_notes":
+            return self._execute_notes_search(arguments)
+
         script = self._scripts.get(name)
 
         if script is None:
@@ -125,4 +174,41 @@ class ToolRegistry:
             max_output_chars=(
                 self.settings.max_output_chars
             ),
+        )
+
+    def _execute_notes_search(
+            self,
+            arguments: dict[str, Any],
+    ) -> str:
+        if self._notes_search is None:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": "Notes search is disabled",
+                }
+            )
+
+        query = arguments.get("query")
+
+        if not isinstance(query, str) or not query.strip():
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "search_notes requires a "
+                        "non-empty query"
+                    ),
+                }
+            )
+
+        results = self._notes_search.search(
+            query.strip()
+        )
+
+        return json.dumps(
+            {
+                "ok": True,
+                "results": results,
+            },
+            ensure_ascii=False,
         )

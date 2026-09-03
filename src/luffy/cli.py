@@ -135,6 +135,25 @@ def render_stream(stream) -> str:
 
 def main() -> None:
     agent = Luffy(settings)
+    if settings.notes.enabled and settings.notes.sync_on_startup:
+        stats = agent.sync_notes()
+        if stats:
+            changed = (
+                    stats["added"]
+                    + stats["updated"]
+                    + stats["removed"]
+            )
+
+            if changed > 0:
+                console.print(
+                    "[dim]"
+                    f"Notes index updated: "
+                    f"{stats['added']} added, "
+                    f"{stats['updated']} updated, "
+                    f"{stats['removed']} removed, "
+                    f"{stats['chunks']} chunks embedded."
+                    "[/]"
+                )
     print_banner()
 
     while True:
