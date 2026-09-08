@@ -22,45 +22,62 @@ paths = [
     "/Users/nanda/vault"
 ]
 extensions = [".md"]
-index_path = "~/.config/luffy/notes.db"
+exclude_dirs = [
+    ".obsidian",
+    ".trash",
+    ".git",
+    "Templates",
+    "Attachments"
+]
+exclude_files = [
+    ".DS_Store"
+]
+exclude_patterns = [
+    "*.canvas",
+    "*.excalidraw.md"
+]
+index_path = "~/.local/share/luffy/notes.db"
 chunk_max_chars = 4000
 search_limit = 6
 sync_on_startup = true
 
 [[scripts]]
 name = "system_info"
+command = ["/usr/bin/uname", "-a"]
 description = """
 Get information about the operating system and kernel of this machine.
 Use this when asked about the current machine, OS, architecture, or kernel.
 """
-command = ["/usr/bin/uname", "-a"]
 
 [[scripts]]
 name = "date_time"
+command = ["/bin/date"]
 description = """
 Get current date and time. 
 Use this when asked about the current date or time.
 """
-command = ["/bin/date"]
 
 [[scripts]]
 name = "todo"
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo"]
 description = """
 Get todo items. 
-Use this when asked about pending todo items.
+Use this when asked about todo items.
+This will return all the todo items if no argument is provided.
+Use today as argument when asked about today work or todo items.
+Use review as argument when asked about items to review.
+Use inprogress as argument when asked about inprogress items or current tasks.
 """
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo-all"]
-
-[[scripts]]
-name = "todo_today"
-description = """
-Get todo items that are targed for today. 
-Use this when asked about today todo items.
-"""
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo-today"]
+[[scripts.arguments]]
+name = "tag"
+type = "string"
+description = "filter"
+required = false
 
 [[scripts]]
 name = "pagerduty"
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/pagerduty"]
+timeout = 30
 description = """
 Get details on pagerduty.
 Use this when asked about current oncall, alert list or open alerts.
@@ -68,9 +85,6 @@ Use oncall as argument when asked about who is oncall.
 Use list as argument when asked about alert list or open alerts.
 Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
 """
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/pagerduty"]
-timeout = 30
-
 [[scripts.arguments]]
 name = "arg"
 type = "string"
@@ -79,6 +93,8 @@ required = true
 
 [[scripts]]
 name = "jira"
+command = ["/Users/nanda.vadivelu/.dotfiles/bin/jira"]
+timeout = 30
 description = """
 Get list of jiras assigned.
 Use this when asked about jira list, open jiras.
@@ -86,35 +102,14 @@ The first argument is always list.
 Pass the member or user name as value to --member option.
 For my jiras use --member value as me
 """
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/jira"]
-timeout = 30
-
 [[scripts.arguments]]
 name = "list"
 type = "string"
 description = "List open jiras"
 required = true
-
 [[scripts.arguments]]
 name = "member"
 type = "string"
 description = "Owner name"
 required = true
 flag = "--member"
-
-# Examples
-[[scripts]]
-name = "hdfs_status"
-description = """
-Get current HDFS status for a cluster.
-Use this when asked about current HDFS cluster capacity or health.
-"""
-command = ["/Users/me/bin/hdfs-status"]
-timeout = 30
-
-[[scripts.arguments]]
-name = "cluster"
-type = "string"
-description = "HDFS cluster name"
-required = true
-flag = "--cluster"

@@ -26,7 +26,13 @@ class NotesConfig:
     enabled: bool = False
     paths: tuple[str, ...] = ()
     extensions: tuple[str, ...] = (".md",)
-    index_path: str = "~/.config/luffy/notes.db"
+    exclude_dirs: tuple[str, ...] = (
+        ".obsidian",
+        ".trash",
+        ".git",
+    )
+    exclude_globs: tuple[str, ...] = ()
+    index_path: str = "~/.local/share/luffy/notes.db"
     chunk_max_chars: int = 4000
     search_limit: int = 6
     sync_on_startup: bool = True
@@ -290,7 +296,7 @@ def load_settings(
         index_path=str(
             notes_raw.get(
                 "index_path",
-                "~/.config/luffy/notes.db",
+                "~/.local/share/luffy/notes.db",
             )
         ),
         chunk_max_chars=int(

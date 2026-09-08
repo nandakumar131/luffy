@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "ollama",
-  "rich"
+  "rich",
+  "prompt-toolkit",
 ]
 
 [project.scripts]

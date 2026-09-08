@@ -9,6 +9,13 @@ from .agent import Luffy
 from .config import load_settings
 from .config import DEFAULT_CONFIG_PATH
 
+from pathlib import Path
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings
+
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -33,17 +40,47 @@ LUFFY_THEME = Theme(
     }
 )
 
-console = Console(theme=LUFFY_THEME)
-settings = load_settings()
-
 HELP = """Commands:
   /help      Show this help
   /model     Show configured models and settings
   /health    Check Ollama and required models
+  /tools     Show available tools
   /clear     Clear this conversation
   /quit      Exit Luffy
 """
 
+def create_prompt_session() -> PromptSession:
+    bindings = KeyBindings()
+
+    @bindings.add("c-l")
+    def clear_screen(event) -> None:
+        event.app.renderer.clear()
+
+    @bindings.add("c-p")
+    def previous_history(event) -> None:
+        event.current_buffer.history_backward()
+
+    @bindings.add("c-n")
+    def next_history(event) -> None:
+        event.current_buffer.history_forward()
+
+    history_path = Path(
+        "~/.local/share/luffy/history"
+    ).expanduser()
+
+    history_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    return PromptSession(
+        history=FileHistory(str(history_path)),
+        key_bindings=bindings,
+    )
+
+console = Console(theme=LUFFY_THEME)
+settings = load_settings()
+session = create_prompt_session()
 
 def print_banner() -> None:
     print(f"Luffy v{__version__}")
@@ -158,8 +195,11 @@ def main() -> None:
 
     while True:
         try:
-            text = console.input(
-                "\n[bold bright_cyan]luffy[/] [dim]❯[/] "
+            text = session.prompt(
+                ANSI(
+                    "\033[1;96mluffy\033[0m "
+                    "\033[2m❯\033[0m "
+                )
             ).strip()
         except (EOFError, KeyboardInterrupt):
             print("\nbye")
