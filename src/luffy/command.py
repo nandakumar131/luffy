@@ -55,6 +55,11 @@ Environment:
 - Current directory: {os.getcwd()}
 - Installed tools you may use: {", ".join(available)}
 
+Examples:
+find files bigger than 100MB -> find . -type f -size +100M
+show the 5 biggest folders here -> du -sh */ | sort -rh | head -5
+which process is using port 3000 -> lsof -i :3000
+
 Rules:
 - Reply with the command only. No explanation, no markdown, no backticks,
   no leading `$`.

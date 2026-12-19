@@ -20,3 +20,9 @@ private*
 __pycache__
 
 .envrc
+
+# Packaging output
+build/
+dist/
+*.egg-info/
+__pycache__/

@@ -13,7 +13,9 @@ Prints at most one line, ready to show as is, and always exits 0.
 from __future__ import annotations
 
 import difflib
+import os
 import platform
+import re
 import shutil
 from typing import Any
 
@@ -70,46 +72,83 @@ def closest(word: str, names: list[str]) -> str | None:
     return matches[0] if matches else None
 
 
-def _system_prompt() -> str:
-    if platform.system() == "Darwin":
-        installer = "Homebrew (`brew install <formula>`)"
-    elif shutil.which("apt-get"):
-        installer = "apt (`sudo apt install <package>`)"
-    else:
-        installer = "the system package manager"
-    return f"""\
-The user typed a command in their shell and got "command not found".
-Say how to get that command, in ONE short line, using {installer}.
+_PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+._-]{0,60}$")
 
-Rules:
-- Reply with just the line, for example: install: brew install ripgrep
-- If it is clearly a typo of a well-known tool, reply: did you mean: <command>
-- If you are not sure what the command is, reply with exactly: none
-- No explanation, no markdown.
+
+def brew_formulae() -> set[str]:
+    """Names of all Homebrew formulae, from brew's local cache ('' if absent).
+
+    Used to check a model's guess, so a made-up package name is never shown,
+    and to skip the model entirely when the typed command is itself a formula.
+    """
+    candidates = [
+        os.environ.get("HOMEBREW_CACHE", ""),
+        os.path.expanduser("~/Library/Caches/Homebrew"),
+        os.path.expanduser("~/.cache/Homebrew"),
+    ]
+    for base in candidates:
+        if not base:
+            continue
+        try:
+            with open(os.path.join(base, "api", "formula_names.txt")) as handle:
+                return {line.strip() for line in handle if line.strip()}
+        except OSError:
+            continue
+    return set()
+
+
+def _installer() -> tuple[str, str]:
+    """(prompt wording, install command prefix) for this machine."""
+    if platform.system() == "Darwin":
+        return "Homebrew formula", "brew install"
+    if shutil.which("apt-get"):
+        return "apt package", "sudo apt install"
+    return "package", "install"
+
+
+def _system_prompt() -> str:
+    kind, _ = _installer()
+    return f"""\
+The user typed a command in their shell and it is not installed.
+Reply with the name of the {kind} that provides it, and nothing else.
+
+Examples:
+rg -> ripgrep
+fd -> fd
+jq -> jq
+htop -> htop
+wget -> wget
+bat -> bat
+nvim -> neovim
+kubectl -> kubernetes-cli
+
+Use only lowercase letters, digits and - . + in the name. If you are not sure
+what tool the command is, reply with exactly: none
 """
 
 
-def ask_model(agent: Any, line: str) -> str:
+def ask_model(agent: Any, command: str) -> str:
+    """Install hint from the fast model: 'install: brew install ripgrep'."""
     settings = agent.settings
     model, num_ctx = quick_model(settings)
     response = agent.client.chat(
         model=model,
         messages=[
             {"role": "system", "content": _system_prompt()},
-            {"role": "user", "content": line},
+            {"role": "user", "content": f"{command} ->"},
         ],
         stream=False,
         think=False,
         keep_alive=settings.keep_alive,
-        options={"num_ctx": num_ctx, "temperature": 0, "num_predict": 60},
+        options={"num_ctx": num_ctx, "temperature": 0, "num_predict": 20},
     )
     text = (response.message.content or "").strip().splitlines()
-    first = text[0].strip().strip("`") if text else ""
-    if not first or first.lower().startswith("none"):
+    package = text[0].strip().strip("`").lower() if text else ""
+    # Models like to echo "rg -> ripgrep"; keep what follows the arrow.
+    package = package.rsplit("->", 1)[-1].strip()
+    if package == "none" or not _PACKAGE_RE.match(package):
         return ""
-    if not first.lower().startswith(("install:", "did you mean:")):
-        return ""
-    return first
+    return f"install: {_installer()[1]} {package}"
 
 
 def suggest(agent: Any, line: str, names: list[str]) -> str:
@@ -124,4 +163,12 @@ def suggest(agent: Any, line: str, names: list[str]) -> str:
         rest = " ".join(words[1:])
         return f"did you mean: {near}{' ' + rest if rest else ''}"
 
-    return ask_model(agent, line)
+    install = _installer()[1]
+    formulae = brew_formulae() if install.startswith("brew") else set()
+    if word in formulae:
+        return f"install: {install} {word}"
+
+    hint = ask_model(agent, word)
+    if hint and formulae and hint.rsplit(" ", 1)[-1] not in formulae:
+        return ""    # the model made the name up
+    return hint

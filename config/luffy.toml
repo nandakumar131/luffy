@@ -15,10 +15,14 @@ think = false
 keep_alive = "30m"
 
 [agent]
-max_tool_rounds = 5
+max_tool_rounds = 8
 
 [tools]
 timeout = 15
+
+[code]
+enabled = true
+extra_roots = []
 
 [session]
 enabled = true
@@ -76,7 +80,7 @@ Use this when asked about the current date or time.
 
 [[scripts]]
 name = "todo"
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/todo"]
+command = ["~/.dotfiles/bin/todo"]
 description = """
 Get todo items. 
 Use this when asked about todo items.
@@ -93,7 +97,8 @@ required = false
 
 [[scripts]]
 name = "pagerduty"
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/pagerduty"]
+command = ["~/.dotfiles/bin/pagerduty"]
+enabled=false
 timeout = 30
 description = """
 Get details on pagerduty.
@@ -109,8 +114,25 @@ description = "sub-commands"
 required = true
 
 [[scripts]]
+name = "rootly"
+command = ["~/.dotfiles/bin/rootly"]
+timeout = 30
+description = """
+Get details on oncall alerts.
+Use this when asked about current oncall, alert list or open alerts.
+Use oncall as argument when asked about who is oncall.
+Use list as argument when asked about alert list or open alerts.
+Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
+"""
+[[scripts.arguments]]
+name = "arg"
+type = "string"
+description = "sub-commands"
+required = true
+
+[[scripts]]
 name = "jira"
-command = ["/Users/nanda.vadivelu/.dotfiles/bin/jira"]
+command = ["~/.dotfiles/bin/jira"]
 timeout = 30
 description = """
 Get list of jiras assigned.

@@ -7,6 +7,7 @@ from ollama import Client
 from ..config import ScriptConfig, Settings
 from .scripts import execute_script
 from ..notes.search import NotesSearch
+from .code import TOOL_NAMES as CODE_TOOL_NAMES, CodeTools
 
 NOTES_TOOL = {
     "type": "function",
@@ -56,15 +57,26 @@ class ToolRegistry:
         ] = []
 
         self._notes_search: NotesSearch | None = None
+        self._code: CodeTools | None = None
 
         if settings.notes.enabled:
             self._register_notes()
+
+        if settings.code.enabled:
+            self._code = CodeTools(settings.code)
+            self._schemas.extend(self._code.schemas)
 
         for script in settings.scripts:
             if not script.enabled:
                 continue
 
             self._register_script(script)
+
+    def begin_request(self, cwd: str | None) -> None:
+        """Called at the start of every question: points the code tools at
+        the project of the terminal's working directory."""
+        if self._code is not None:
+            self._code.begin_request(cwd)
 
     def _register_notes(self) -> None:
         self._notes_search = NotesSearch(
@@ -143,6 +155,20 @@ class ToolRegistry:
     ) -> list[dict[str, Any]]:
         return self._schemas
 
+    def describe(self) -> list[tuple[str, str, str]]:
+        """(name, description, source) for every tool the model is given;
+        source is 'built-in' or 'script'. Built from the same schemas that are
+        sent to the model, so it cannot drift from what is really available."""
+        builtin = {"search_notes", *CODE_TOOL_NAMES}
+        return [
+            (
+                schema["function"]["name"],
+                " ".join(schema["function"].get("description", "").split()),
+                "built-in" if schema["function"]["name"] in builtin else "script",
+            )
+            for schema in self._schemas
+        ]
+
     @property
     def names(
             self,
@@ -158,6 +184,9 @@ class ToolRegistry:
     ) -> str:
         if name == "search_notes":
             return self._execute_notes_search(arguments)
+
+        if self._code is not None and name in CODE_TOOL_NAMES:
+            return self._code.execute(name, arguments)
 
         script = self._scripts.get(name)
 

@@ -70,6 +70,23 @@ class ContextConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class CodeConfig:
+    """Read-only tools for questions about the project you are working in."""
+    enabled: bool = True
+    # Extra directories the tools may read besides the current project.
+    extra_roots: tuple[str, ...] = ()
+    # Per call.
+    max_read_lines: int = 150
+    max_read_chars: int = 8000
+    max_file_bytes: int = 1_000_000
+    max_search_results: int = 30
+    max_list_entries: int = 100
+    # Everything returned during one question, so a big codebase cannot fill
+    # the model's context window.
+    request_budget_chars: int = 24000
+
+
+@dataclass(frozen=True, slots=True)
 class SessionConfig:
     """Conversation memory tied to a terminal session (``--session KEY``)."""
     enabled: bool = True
@@ -102,7 +119,7 @@ class Settings:
     temperature: float = 0.2
     think: bool = False
 
-    max_tool_rounds: int = 5
+    max_tool_rounds: int = 8
 
     tool_timeout: int = 15
     max_output_chars: int = 50000
@@ -117,6 +134,10 @@ class Settings:
 
     session: SessionConfig = field(
         default_factory=SessionConfig
+    )
+
+    code: CodeConfig = field(
+        default_factory=CodeConfig
     )
 
     scripts: tuple[ScriptConfig, ...] = field(
@@ -338,6 +359,27 @@ def load_settings(
         ),
     )
 
+    code_raw = _table(config, "code")
+    code_defaults = CodeConfig()
+    code = CodeConfig(
+        enabled=bool(code_raw.get("enabled", code_defaults.enabled)),
+        extra_roots=tuple(
+            str(r) for r in code_raw.get("extra_roots", code_defaults.extra_roots)
+        ),
+        max_read_lines=int(code_raw.get("max_read_lines", code_defaults.max_read_lines)),
+        max_read_chars=int(code_raw.get("max_read_chars", code_defaults.max_read_chars)),
+        max_file_bytes=int(code_raw.get("max_file_bytes", code_defaults.max_file_bytes)),
+        max_search_results=int(
+            code_raw.get("max_search_results", code_defaults.max_search_results)
+        ),
+        max_list_entries=int(
+            code_raw.get("max_list_entries", code_defaults.max_list_entries)
+        ),
+        request_budget_chars=int(
+            code_raw.get("request_budget_chars", code_defaults.request_budget_chars)
+        ),
+    )
+
     session_raw = _table(config, "session")
     session_defaults = SessionConfig()
     session = SessionConfig(
@@ -421,6 +463,7 @@ def load_settings(
         keep_alive=str(generation.get("keep_alive", "30m")),
         context=context,
         session=session,
+        code=code,
         context_length=int(
             generation.get(
                 "context_length",
@@ -442,7 +485,7 @@ def load_settings(
         max_tool_rounds=int(
             agent.get(
                 "max_tool_rounds",
-                5,
+                8,
             )
         ),
         tool_timeout=tool_timeout,

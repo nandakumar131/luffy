@@ -4,6 +4,7 @@ import argparse
 import dataclasses
 import os
 import sys
+import time
 
 from ollama import RequestError, ResponseError
 
@@ -20,7 +21,6 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 
 from rich.console import Console
-from rich.live import Live
 from rich.markdown import Markdown
 from rich.status import Status
 from rich.theme import Theme
@@ -47,7 +47,7 @@ HELP = """Commands:
   /help      Show this help
   /model     Show configured models and settings
   /health    Check Ollama and required models
-  /tools     Show available tools
+  /tools     Show every tool Luffy can use (built-in and scripts)
   /clear     Clear this conversation
   /quit      Exit Luffy
 """
@@ -137,49 +137,34 @@ def run_chat(agent: Luffy, text: str) -> None:
         print(f"\nerror: unable to reach Ollama: {exc}", file=sys.stderr)
 
 def render_stream(stream) -> str:
+    """Show a one-line spinner while the answer streams, then print it once.
+
+    Redrawing a growing answer in place (Rich's Live) breaks as soon as it is
+    taller than the terminal, or when emoji widths differ between Rich and the
+    terminal: the cursor moves the wrong distance, so lines are duplicated in
+    the scrollback and the shell prompt lands in the wrong place. A single-line
+    spinner can't do that, and the finished answer is written exactly once.
+    """
     parts: list[str] = []
+    started = time.monotonic()
 
-    spinner = Status(
-        "[dim]Working...[/]",
-        spinner="dots",
-        console=console,
-    )
-
+    spinner = Status("[dim]Working...[/]", spinner="dots", console=console)
     spinner.start()
-
-    live: Live | None = None
 
     try:
         for part in stream:
-            if live is None:
-                spinner.stop()
-
-                live = Live(
-                    Markdown(""),
-                    console=console,
-                    refresh_per_second=12,
-                    vertical_overflow="visible",
-                    transient=False,
-                )
-
-                live.start()
-
             parts.append(part)
-
-            live.update(
-                Markdown(
-                    "".join(parts),
-                    code_theme="monokai",
-                )
-            )
-
+            words = len("".join(parts).split())
+            elapsed = int(time.monotonic() - started)
+            spinner.update(f"[dim]Writing... {words} words \u00b7 {elapsed}s[/]")
     finally:
+        # Also reached on Ctrl-C, so a partial answer is kept.
         spinner.stop()
-
-        if live is not None:
-            live.stop()
+        if parts:
+            console.print(Markdown("".join(parts), code_theme="monokai"))
 
     return "".join(parts)
+
 
 def read_piped_stdin() -> str | None:
     """Return piped stdin text, or None when stdin is a terminal or empty."""
@@ -568,25 +553,21 @@ def chat(session_key: str | None = None) -> None:
             print("conversation cleared")
             continue
         if command == "/tools":
-            tools = agent.configured_tools()
+            tools = agent.available_tools()
 
             if not tools:
-                console.print(
-                    "[dim]No tools configured.[/]"
-                )
-            else:
-                console.print(
-                    "[bold]Available tools[/]\n"
-                )
+                console.print("[dim]No tools available.[/]")
+                continue
 
-            for tool in tools:
-                console.print(
-                    f"[cyan]{tool.name}[/]"
-                )
-
-                console.print(
-                    f"  {tool.description.strip()}"
-                )
+            for source, title in (("built-in", "Built-in tools"), ("script", "Scripts (from luffy.toml)")):
+                group = [t for t in tools if t[2] == source]
+                if not group:
+                    continue
+                console.print(f"\n[bold]{title}[/]\n")
+                for name, description, _ in group:
+                    console.print(f"[cyan]{name}[/]")
+                    console.print(f"  {description}", markup=False)
+            console.print()
             continue
 
         run_chat(agent, text)

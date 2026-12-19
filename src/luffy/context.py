@@ -111,6 +111,16 @@ def _ago(seconds: int) -> str:
     return f"{seconds // 3600}h ago"
 
 
+def working_directory(settings: Settings, now: float | None = None) -> str:
+    """The terminal's directory: from the shell's state file when it is fresh,
+    else this process's own."""
+    if settings.context.enabled:
+        cwd = read_shell_state(settings.context, now).get("cwd")
+        if cwd and os.path.isdir(cwd):
+            return cwd
+    return os.getcwd()
+
+
 def build_context(settings: Settings, now: float | None = None) -> str | None:
     """The terminal-context block for the model, or None when disabled."""
     cfg = settings.context
@@ -125,6 +135,15 @@ def build_context(settings: Settings, now: float | None = None) -> str | None:
     git = git_summary(cwd) if os.path.isdir(cwd) else None
     if git:
         lines.append(f"- Git: {git}")
+    if settings.code.enabled and os.path.isdir(cwd):
+        from .tools.code import project_root
+
+        root = project_root(cwd)
+        lines.append(
+            f"- Project root (the code tools read here): {root}"
+            if root
+            else "- Project root: none (not inside a git repository)"
+        )
 
     command = state.get("cmd", "").strip()
     if command:

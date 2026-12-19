@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "luffy-assistant"
-version = "0.0.1"
+dynamic = ["version"]
 description = "Luffy: a local terminal personal assistant powered by Ollama"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,5 +17,8 @@ dependencies = [
 [project.scripts]
 luffy = "luffy.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/luffy"]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "luffy.__version__" }

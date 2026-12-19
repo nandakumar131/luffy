@@ -23,6 +23,30 @@ The embedding model is installed and configured now, but local notes/RAG search 
 
 ---
 
+## Install
+
+On macOS or Linux (needs Python 3.11+ and [Ollama](https://ollama.com/); see Prerequisites below for the models):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh | bash
+```
+
+This clones Luffy to `~/.local/share/luffy/src`, installs it into a private virtualenv
+(`~/.local/share/luffy/venv`), links `luffy` into `~/.local/bin`, and copies a starter config to
+`~/.config/luffy/luffy.toml` if you don't have one (an existing config is never overwritten).
+Re-running it is safe.
+
+**Update:** `curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh | bash -s -- --update`
+
+**Develop on Luffy:** clone the repo, change the code, and run `./install.sh` from the clone. It installs
+that checkout in editable mode, so later changes apply immediately (keep the clone: the install points
+at it).
+
+Environment overrides: `LUFFY_REPO` (git URL), `LUFFY_VENV` (virtualenv location) and
+`LUFFY_PYTHON` (interpreter). pip uses your own pip configuration, including a private index.
+
+---
+
 ## Architecture
 
 ```text
@@ -365,11 +389,20 @@ think = false
 keep_alive = "30m"
 
 [agent]
-max_tool_rounds = 5
+max_tool_rounds = 8     # code questions often need several look-ups
 
 [tools]
 timeout = 15
 max_output_chars = 50000
+
+# Read-only tools for questions about the code you are working on (see
+# "Codebase tools" below). All optional.
+[code]
+enabled = true
+extra_roots = []          # extra directories the tools may read, besides the project
+max_read_lines = 150      # per read_file call
+max_search_results = 30   # per search_code call
+request_budget_chars = 24000   # everything returned while answering one question
 
 # Conversation memory per terminal session (see "Sessions" below).
 [session]
@@ -472,6 +505,36 @@ ignored after `session.idle_seconds` of inactivity and deleted after `keep_days`
 concurrent asks queue, and an answer that failed or was interrupted is not saved. `/clear` in
 the chat, or `luffy --forget --session KEY`, clears it.
 
+## Codebase tools
+
+Three built-in, read-only tools let you ask questions about the project you are in
+("how does session memory work?", "where is the retry logic?"):
+
+| Tool | What it does |
+|---|---|
+| `list_files` | One directory level, or recursive matches for a `glob`. |
+| `search_code` | Regex search (ripgrep, else grep) returning `path:line: text`. |
+| `read_file` | A file with line numbers, in parts of at most `max_read_lines`. |
+
+The model works like a developer: it lists, searches, then reads only what it needs, and cites
+`path:line`. Safety, by design:
+
+- **Scope:** the project root is the git work tree of the terminal's working directory (without
+  git: that directory itself, never your home directory or `/`). Paths are resolved first, so `..`
+  and symlinks cannot leave it. `extra_roots` can add more directories.
+- **Secrets:** `.env`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `secrets.*`, `.netrc`,
+  `*.tfstate` and similar cannot be read or searched (`.env.example`-style templates can), and
+  `.git`, `.ssh`, `.aws`, `.gnupg` and `.kube` are off limits.
+- **Read-only:** nothing is written or executed; searching runs with a fixed argument list, no shell.
+- **Noise and size:** git-ignored files are skipped; binary and over-1 MB files are refused;
+  each call and each question has an output cap so a big repo cannot flood the context window.
+- File contents are treated as data, not instructions.
+
+Outside a git repository (for example your home directory) the tools just say there is no project.
+Questions about code take several model round trips, so expect minutes on a large local model rather
+than seconds; with the dotfiles' Alt-Enter you get your prompt back and a notice when it is ready.
+`LUFFY_DEBUG=1` prints each round, tool call and timing to stderr.
+
 ## Terminal context
 
 Luffy knows where you are. Each request carries a short block (not stored in the
@@ -507,7 +570,7 @@ The current command set includes:
 /help      Show help
 /model     Show model and runtime configuration
 /health    Check Ollama connectivity and required models
-/tools     Show configured script tools
+/tools     Show every tool: built-in (notes, code) and configured scripts
 /clear     Clear the current in-memory conversation
 /quit      Exit Luffy
 ```
