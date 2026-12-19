@@ -19,6 +19,17 @@ _HANDY_TOOLS = (
     "docker", "kubectl", "curl", "python3", "node", "npm", "make",
 )
 
+def quick_model(settings: Any) -> tuple[str, int]:
+    """(model, num_ctx) for one-line jobs: the fast model when configured.
+
+    Without a fast model the chat model is used with the normal chat context
+    size, so Ollama does not have to reload it.
+    """
+    if settings.fast_model:
+        return settings.fast_model, settings.fast_context_length
+    return settings.chat_model, settings.context_length
+
+
 _FENCE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
 
@@ -75,17 +86,18 @@ def clean_command(text: str) -> str:
 def generate_command(agent: Any, request: str) -> str:
     """Ask the model for a command. ``agent`` is a luffy.agent.Luffy."""
     settings = agent.settings
+    model, num_ctx = quick_model(settings)
     response = agent.client.chat(
-        model=settings.chat_model,
+        model=model,
         messages=[
             {"role": "system", "content": system_prompt()},
             {"role": "user", "content": request},
         ],
         stream=False,
         think=settings.think,
+        keep_alive=settings.keep_alive,
         options={
-            # Same num_ctx as normal chat, so Ollama does not reload the model.
-            "num_ctx": settings.context_length,
+            "num_ctx": num_ctx,
             "temperature": 0,
             "num_predict": 300,
         },

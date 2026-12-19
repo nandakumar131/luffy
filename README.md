@@ -352,11 +352,17 @@ host = "http://127.0.0.1:11434"
 [models]
 chat = "qwen3.8:27b"
 embedding = "qwen3-embedding:0.6b"
+# Optional small, quick model for one-line jobs (--command, --suggest).
+# Empty means "use the chat model".
+fast = ""
 
 [generation]
 context_length = 16384
 temperature = 0.2
 think = false
+# How long Ollama keeps a model loaded after a request (its default is 5m,
+# which means a cold start after a short pause).
+keep_alive = "30m"
 
 [agent]
 max_tool_rounds = 5
@@ -364,6 +370,21 @@ max_tool_rounds = 5
 [tools]
 timeout = 15
 max_output_chars = 50000
+
+# Conversation memory per terminal session (see "Sessions" below).
+[session]
+enabled = true
+idle_seconds = 7200       # a session idle this long starts fresh
+max_messages = 12         # only the most recent turns are kept
+max_chars = 12000
+keep_days = 7             # old session files are deleted
+
+# Terminal awareness (see "Terminal context" below). All optional.
+[context]
+enabled = true
+max_age = 1800            # ignore shell state older than this many seconds
+screen_lines = 60         # lines of the tmux pane to include
+max_screen_chars = 4000
 ```
 
 If the file does not exist, Luffy uses its built-in defaults.
@@ -422,13 +443,51 @@ echo "what is 2+2?" | luffy        # stdin alone is used as the prompt
   starts answering immediately; the existing index is still searchable, and the next
   interactive session syncs it.
 - `luffy -p "..." --command` prints one shell command for a plain-English request (no tools,
-  no notes, no explanation; Markdown fences are stripped). It is used by the shell's `Ctrl-x a`
-  widget, which places the result on the command line for review and never runs it.
+  no notes, no explanation; Markdown fences are stripped). It uses `models.fast` when set.
+- `luffy --suggest "<command line>"` is for a command that was not found: it prints one line
+  (`did you mean: ...` from a fuzzy match against the command names read from stdin, or an
+  `install: ...` hint from the fast model, which is given `--wait` seconds, default 3) or
+  nothing. It always exits 0. The shell's command-not-found handler uses it.
+- `luffy --warmup chat|fast|all` loads a model into memory (kept for `generation.keep_alive`) and
+  exits, so the next question starts answering at once. `fast` does nothing unless
+  `models.fast` is set.
+- `--no-context` leaves out the terminal context described below.
+- `--session KEY` remembers the conversation under KEY (see "Sessions"); `--forget` (with
+  `--session` or `$LUFFY_SESSION`) clears it. The interactive chat uses `$LUFFY_SESSION`
+  automatically; one-shot calls only use a session when `--session` is given, so scripts and
+  `git diff | luffy -p ...` never leave anything behind.
 - `luffy --render FILE` (or `-` for stdin) prints a Markdown file in Luffy's terminal
   style without calling the model; colors survive a pipe, so `luffy --render f.md | less -R`
   works. The dotfiles use it to show saved answers.
 - Exit status: `0` success, `1` Ollama/model error, `2` nothing to ask or bad
   arguments, `130` interrupted.
+
+## Sessions
+
+With `--session KEY` (the shell passes the tmux session name), Luffy keeps the conversation in
+`~/.local/share/luffy/sessions/KEY.json`, so a follow-up question ("and how is it different from
+paxos?") works, and the interactive chat and one-shot asks share one conversation. Only plain
+user/assistant text is stored, trimmed to `session.max_messages` / `max_chars`, and the file is
+ignored after `session.idle_seconds` of inactivity and deleted after `keep_days`. A lock makes
+concurrent asks queue, and an answer that failed or was interrupted is not saved. `/clear` in
+the chat, or `luffy --forget --session KEY`, clears it.
+
+## Terminal context
+
+Luffy knows where you are. Each request carries a short block (not stored in the
+conversation, so it never goes stale in a long chat) with:
+
+- the working directory and the git branch / number of changed files,
+- the last command with its exit status, duration and age,
+- the recent output of the tmux pane that command ran in (`tmux capture-pane`).
+
+That is what makes "why did that fail?" work with nothing to copy. The command, status and
+pane come from a small state file that the shell writes before every prompt
+(one file per pane, e.g. `~/.cache/luffy/context.<session>.<pane>`, set through
+`LUFFY_CONTEXT_FILE`; the dotfiles' `lib/luffy.sh`
+does it). It is ignored when older than `context.max_age`, and without the file Luffy still
+adds the working directory and git state. Nothing leaves the machine: the model is local.
+Turn it off with `[context] enabled = false` or `--no-context`.
 
 ---
 

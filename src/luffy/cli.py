@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 import sys
 
@@ -100,6 +101,9 @@ def show_model() -> None:
         [bold]Configuration[/]
         
         Chat model:       [cyan]{settings.chat_model}[/]
+        Fast model:       [cyan]{settings.fast_model or "(same as chat)"}[/]
+        Keep alive:       {settings.keep_alive}
+        Terminal context: {"on" if settings.context.enabled else "off"}
         Embedding model:  [cyan]{settings.embedding_model}[/]
         Ollama:           {settings.ollama_host}
         Context:          {settings.context_length}
@@ -311,8 +315,53 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "with -p: print a single shell command for the request and nothing "
-            "else (no tools, no notes). Used by the shell's Ctrl-x a widget"
+            "else (no tools, no notes). Uses the fast model when configured"
         ),
+    )
+    parser.add_argument(
+        "--suggest",
+        metavar="LINE",
+        help=(
+            "help for a command that was not found: prints one line (a typo "
+            "fix or an install hint) or nothing. Candidate command names are "
+            "read from stdin, one per line. Used by the shell's "
+            "command-not-found handler"
+        ),
+    )
+    parser.add_argument(
+        "--wait",
+        type=float,
+        default=3.0,
+        metavar="SECONDS",
+        help="with --suggest: give up on the model after SECONDS (default 3)",
+    )
+    parser.add_argument(
+        "--warmup",
+        choices=("chat", "fast", "all"),
+        help=(
+            "load a model into memory (kept for generation.keep_alive) and "
+            "exit, so the next question starts answering at once. 'fast' does "
+            "nothing unless models.fast is configured"
+        ),
+    )
+    parser.add_argument(
+        "--session",
+        metavar="KEY",
+        help=(
+            "remember the conversation under KEY (the shell uses the tmux "
+            "session name), so follow-up questions work. The interactive chat "
+            "uses $LUFFY_SESSION when this is not given"
+        ),
+    )
+    parser.add_argument(
+        "--forget",
+        action="store_true",
+        help="with --session (or $LUFFY_SESSION): clear that session's saved conversation and exit",
+    )
+    parser.add_argument(
+        "--no-context",
+        action="store_true",
+        help="do not add terminal context (cwd, git, last command, screen) to the request",
     )
     parser.add_argument(
         "--no-stdin",
@@ -361,6 +410,51 @@ def command_only(request: str) -> int:
     return 0
 
 
+def suggest_only(line: str, wait: float) -> int:
+    """Print one line of help for a missing command. Never fails loudly: this
+    runs inside the shell's command-not-found handler."""
+    from types import SimpleNamespace
+
+    from ollama import Client
+
+    from .suggest import suggest
+
+    names: list[str] = []
+    if not sys.stdin.isatty():
+        names = sys.stdin.read().split()
+
+    agent = SimpleNamespace(
+        settings=settings,
+        client=Client(host=settings.ollama_host, timeout=wait),
+    )
+    try:
+        text = suggest(agent, line, names)
+    except Exception:
+        return 0
+    if text:
+        print(text)
+    return 0
+
+
+def warm_up(which: str) -> int:
+    """Load models into memory so the first real request is not a cold start."""
+    from ollama import Client
+
+    client = Client(host=settings.ollama_host, timeout=300)
+    models = []
+    if which in ("chat", "all"):
+        models.append(settings.chat_model)
+    if which in ("fast", "all") and settings.fast_model:
+        models.append(settings.fast_model)
+    try:
+        for model in dict.fromkeys(models):
+            client.generate(model=model, prompt="", keep_alive=settings.keep_alive)
+    except Exception as exc:
+        print(f"luffy: warmup failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def one_shot(args: argparse.Namespace) -> int:
     if args.prompt is not None and not args.prompt.strip():
         print("luffy: -p needs a non-empty prompt", file=sys.stderr)
@@ -378,7 +472,7 @@ def one_shot(args: argparse.Namespace) -> int:
     # No notes sync here: one-shot calls should start answering immediately.
     # The existing notes index is still searchable; sync happens on the next
     # interactive session.
-    agent = Luffy(settings)
+    agent = Luffy(settings, session=args.session)
     plain = args.plain or not sys.stdout.isatty()
     return ask(agent, text, plain)
 
@@ -392,17 +486,34 @@ def main() -> None:
         sys.exit(render_file(args.render))
 
     settings = load_settings()
+    if args.no_context:
+        settings = dataclasses.replace(
+            settings,
+            context=dataclasses.replace(settings.context, enabled=False),
+        )
+
+    if args.suggest is not None:
+        sys.exit(suggest_only(args.suggest, args.wait))
+    if args.warmup:
+        sys.exit(warm_up(args.warmup))
+    if args.forget:
+        key = args.session or os.environ.get("LUFFY_SESSION")
+        if not key:
+            print("luffy: --forget needs --session or $LUFFY_SESSION", file=sys.stderr)
+            sys.exit(2)
+        Luffy(settings, session=key).forget()
+        sys.exit(0)
 
     # `-p`, or piped stdin with no -p, means one-shot; otherwise chat.
     if args.prompt is not None or (not args.no_stdin and not sys.stdin.isatty()):
         sys.exit(one_shot(args))
 
-    chat()
+    chat(args.session or os.environ.get("LUFFY_SESSION"))
 
 
-def chat() -> None:
+def chat(session_key: str | None = None) -> None:
     session = create_prompt_session()
-    agent = Luffy(settings)
+    agent = Luffy(settings, session=session_key)
     if settings.notes.enabled and settings.notes.sync_on_startup:
         stats = agent.sync_notes()
         if stats:
@@ -453,7 +564,7 @@ def chat() -> None:
             show_health(agent)
             continue
         if command == "/clear":
-            agent.reset()
+            agent.forget()
             print("conversation cleared")
             continue
         if command == "/tools":

@@ -8,6 +8,8 @@ from typing import Any
 from ollama import Client, ResponseError
 
 from .config import Settings
+from .context import build_context
+from .session import SessionStore, safe_key
 from .tools.registry import ToolRegistry
 from .notes.indexer import NotesIndexer
 
@@ -69,7 +71,7 @@ Answer using concise Markdown suitable for a terminal.
 
 
 class Luffy:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, session: str | None = None) -> None:
         self.messages = None
         self.settings = settings
         self.client = Client(host=settings.ollama_host)
@@ -80,6 +82,11 @@ class Luffy:
                 settings=settings,
                 client=self.client,
             )
+        # Conversation memory tied to a terminal session (see session.py).
+        self.store: SessionStore | None = None
+        if session and settings.session.enabled and safe_key(session):
+            self.store = SessionStore(settings.session, session)
+            self.store.prune_old()
         self.reset()
 
     def reset(self) -> None:
@@ -89,6 +96,12 @@ class Luffy:
                 "content": SYSTEM_PROMPT,
             },
         ]
+
+    def forget(self) -> None:
+        """Start over: clear this conversation and its saved session."""
+        self.reset()
+        if self.store is not None:
+            self.store.clear()
 
     def sync_notes(self) -> dict[str, int] | None:
         if self.notes_indexer is None:
@@ -101,10 +114,51 @@ class Luffy:
             return None
         return self.notes_indexer.sync()
 
+    def _with_context(
+            self,
+            context: str | None,
+            messages: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Messages for one request, with terminal context placed right
+        before the latest user message. The conversation itself is left
+        untouched, so context never accumulates or goes stale in a long chat.
+        """
+        messages = list(self.messages if messages is None else messages)
+        if not context:
+            return messages
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get("role") == "user":
+                messages.insert(
+                    index,
+                    {"role": "system", "content": context},
+                )
+                break
+        return messages
+
     def stream_reply(
             self,
             user_message: str,
     ) -> Iterator[str]:
+        """Answer one message, remembering the conversation per session.
+
+        With a session, the lock makes concurrent asks queue, the history is
+        re-read under it (another terminal may have added turns), and the
+        exchange is saved only when the answer completed.
+        """
+        if self.store is None:
+            yield from self._stream_reply(user_message)
+            return
+
+        with self.store.locked():
+            self.messages = [self.messages[0], *self.store.load()]
+            yield from self._stream_reply(user_message)
+            self.store.save(self.messages)
+
+    def _stream_reply(
+            self,
+            user_message: str,
+    ) -> Iterator[str]:
+        context = build_context(self.settings)
         seen_tool_calls: set[str] = set()
         tool_counts: dict[str, int] = {}
         checkpoint = len(self.messages)
@@ -120,10 +174,11 @@ class Luffy:
             for _ in range(self.settings.max_tool_rounds):
                 stream = self.client.chat(
                     model=self.settings.chat_model,
-                    messages=self.messages,
+                    messages=self._with_context(context),
                     tools=self.tools.schemas,
                     stream=True,
                     think=self.settings.think,
+                    keep_alive=self.settings.keep_alive,
                     options={
                         "num_ctx": self.settings.context_length,
                         "temperature": self.settings.temperature,
@@ -251,10 +306,10 @@ class Luffy:
                     #)
 
             if force_final_answer:
-                yield from self._stream_final_answer()
+                yield from self._stream_final_answer(context)
                 return
 
-            yield from self._stream_final_answer()
+            yield from self._stream_final_answer(context)
             return
 
         except Exception:
@@ -263,9 +318,9 @@ class Luffy:
             del self.messages[checkpoint:]
             raise
 
-    def _stream_final_answer(self):
+    def _stream_final_answer(self, context: str | None = None):
         final_messages = [
-            *self.messages,
+            *self._with_context(context),
             {
                 "role": "system",
                 "content": (
@@ -289,6 +344,7 @@ class Luffy:
 
             stream=True,
             think=self.settings.think,
+            keep_alive=self.settings.keep_alive,
             options={
                 "num_ctx": self.settings.context_length,
                 "temperature": self.settings.temperature,

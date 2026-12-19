@@ -4,17 +4,34 @@ host = "http://127.0.0.1:11434"
 [models]
 chat = "qwen3.8:27b"
 embedding = "qwen3-embedding:0.6b"
+# Optional small model for one-line jobs (--command, --suggest); empty = use chat.
+fast = ""
 
 [generation]
 context_length = 16384
 temperature = 0.2
 think = false
+# How long Ollama keeps a model loaded after a request.
+keep_alive = "30m"
 
 [agent]
 max_tool_rounds = 5
 
 [tools]
 timeout = 15
+
+[session]
+enabled = true
+idle_seconds = 7200
+max_messages = 12
+max_chars = 12000
+keep_days = 7
+
+[context]
+enabled = true
+max_age = 1800
+screen_lines = 60
+max_screen_chars = 4000
 
 [notes]
 enabled = true

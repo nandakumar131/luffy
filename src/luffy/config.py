@@ -58,13 +58,47 @@ class ScriptConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ContextConfig:
+    """Terminal awareness: what the shell tells Luffy about where you are."""
+    enabled: bool = True
+    # Written by the shell's prompt hook (lib/luffy.sh in the dotfiles).
+    file: str = "~/.cache/luffy/context"
+    # Ignore shell context older than this many seconds.
+    max_age: int = 1800
+    screen_lines: int = 60
+    max_screen_chars: int = 4000
+
+
+@dataclass(frozen=True, slots=True)
+class SessionConfig:
+    """Conversation memory tied to a terminal session (``--session KEY``)."""
+    enabled: bool = True
+    dir: str = "~/.local/share/luffy/sessions"
+    # A session untouched for this long starts fresh (a new topic).
+    idle_seconds: int = 7200
+    # Only the most recent turns are kept so history cannot crowd out the
+    # context window (16K tokens by default).
+    max_messages: int = 12
+    max_chars: int = 12000
+    # Delete session files not used for this many days.
+    keep_days: int = 7
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     ollama_host: str = "http://127.0.0.1:11434"
 
     chat_model: str = "qwen3.8:27b"
     embedding_model: str = "qwen3-embedding:0.6b"
+    # Small, quick model for one-line jobs (--command, --suggest). Empty means
+    # "use the chat model".
+    fast_model: str = ""
 
     context_length: int = 16384
+    fast_context_length: int = 4096
+    # How long Ollama keeps a model in memory after a request. Its own default
+    # (5 minutes) means a cold start, often 10+ seconds, after a short pause.
+    keep_alive: str = "30m"
     temperature: float = 0.2
     think: bool = False
 
@@ -75,6 +109,14 @@ class Settings:
 
     notes: NotesConfig = field(
         default_factory=NotesConfig
+    )
+
+    context: ContextConfig = field(
+        default_factory=ContextConfig
+    )
+
+    session: SessionConfig = field(
+        default_factory=SessionConfig
     )
 
     scripts: tuple[ScriptConfig, ...] = field(
@@ -278,6 +320,38 @@ def load_settings(
     generation = _table(config, "generation")
     agent = _table(config, "agent")
     tools = _table(config, "tools")
+    context_raw = _table(config, "context")
+    context_defaults = ContextConfig()
+    context = ContextConfig(
+        enabled=bool(
+            context_raw.get("enabled", context_defaults.enabled)
+        ),
+        file=str(context_raw.get("file", context_defaults.file)),
+        max_age=int(context_raw.get("max_age", context_defaults.max_age)),
+        screen_lines=int(
+            context_raw.get("screen_lines", context_defaults.screen_lines)
+        ),
+        max_screen_chars=int(
+            context_raw.get(
+                "max_screen_chars", context_defaults.max_screen_chars
+            )
+        ),
+    )
+
+    session_raw = _table(config, "session")
+    session_defaults = SessionConfig()
+    session = SessionConfig(
+        enabled=bool(session_raw.get("enabled", session_defaults.enabled)),
+        dir=str(session_raw.get("dir", session_defaults.dir)),
+        idle_seconds=int(
+            session_raw.get("idle_seconds", session_defaults.idle_seconds)
+        ),
+        max_messages=int(
+            session_raw.get("max_messages", session_defaults.max_messages)
+        ),
+        max_chars=int(session_raw.get("max_chars", session_defaults.max_chars)),
+        keep_days=int(session_raw.get("keep_days", session_defaults.keep_days)),
+    )
 
     notes_raw = _table(config, "notes")
     notes = NotesConfig(
@@ -340,6 +414,13 @@ def load_settings(
             "embedding",
             "qwen3-embedding:0.6b",
         ),
+        fast_model=str(models.get("fast", "")),
+        fast_context_length=int(
+            generation.get("fast_context_length", 4096)
+        ),
+        keep_alive=str(generation.get("keep_alive", "30m")),
+        context=context,
+        session=session,
         context_length=int(
             generation.get(
                 "context_length",
