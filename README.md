@@ -399,6 +399,39 @@ When the first answer content arrives, Luffy switches to live Rich Markdown rend
 
 ---
 
+# One-shot mode (`-p`)
+
+Ask a single question and exit, instead of starting the interactive chat:
+
+```bash
+luffy -p "what is on my todo list today?"
+git diff | luffy -p "write a commit message for this change"
+journalctl -n 200 | luffy -p "why did the service restart?"
+luffy -p "summarize my open jiras" --plain > summary.md
+echo "what is 2+2?" | luffy        # stdin alone is used as the prompt
+```
+
+- Piped stdin is attached to the prompt as data, not instructions. Only the last
+  30,000 characters are kept (a notice is printed to stderr when input is cut), since
+  errors are usually at the end of a log.
+- On a terminal the answer is rendered as Markdown with a spinner. When stdout is
+  not a terminal, or with `--plain`, raw Markdown text is streamed with no colors.
+- `--no-stdin` ignores stdin entirely. Use it from scripts, launchers or cron whose
+  stdin is open but never closed, otherwise luffy waits for EOF.
+- Each call is a fresh conversation. Notes are not re-indexed in this mode, so it
+  starts answering immediately; the existing index is still searchable, and the next
+  interactive session syncs it.
+- `luffy -p "..." --command` prints one shell command for a plain-English request (no tools,
+  no notes, no explanation; Markdown fences are stripped). It is used by the shell's `Ctrl-x a`
+  widget, which places the result on the command line for review and never runs it.
+- `luffy --render FILE` (or `-` for stdin) prints a Markdown file in Luffy's terminal
+  style without calling the model; colors survive a pipe, so `luffy --render f.md | less -R`
+  works. The dotfiles use it to show saved answers.
+- Exit status: `0` success, `1` Ollama/model error, `2` nothing to ask or bad
+  arguments, `130` interrupted.
+
+---
+
 # 8. Built-in CLI commands
 
 Use:
