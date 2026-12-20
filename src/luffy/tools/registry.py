@@ -8,6 +8,7 @@ from ..config import ScriptConfig, Settings
 from .scripts import execute_script
 from ..notes.search import NotesSearch
 from .code import TOOL_NAMES as CODE_TOOL_NAMES, CodeTools
+from ..selfinfo import describe as describe_self
 
 NOTES_TOOL = {
     "type": "function",
@@ -39,6 +40,26 @@ NOTES_TOOL = {
     },
 }
 
+LUFFY_INFO_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "luffy_info",
+        "description": (
+            "Facts about this Luffy installation itself: version, config file "
+            "path, models, which tools and scripts are enabled, notes and code "
+            "settings, and the absolute paths of Luffy's README, annotated "
+            "example config and source code. Call this first for any question "
+            "about Luffy, how it is set up, or how to configure or change it."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 class ToolRegistry:
     def __init__(
             self,
@@ -58,6 +79,8 @@ class ToolRegistry:
 
         self._notes_search: NotesSearch | None = None
         self._code: CodeTools | None = None
+
+        self._schemas.append(LUFFY_INFO_TOOL)
 
         if settings.notes.enabled:
             self._register_notes()
@@ -159,7 +182,7 @@ class ToolRegistry:
         """(name, description, source) for every tool the model is given;
         source is 'built-in' or 'script'. Built from the same schemas that are
         sent to the model, so it cannot drift from what is really available."""
-        builtin = {"search_notes", *CODE_TOOL_NAMES}
+        builtin = {"search_notes", "luffy_info", *CODE_TOOL_NAMES}
         return [
             (
                 schema["function"]["name"],
@@ -184,6 +207,15 @@ class ToolRegistry:
     ) -> str:
         if name == "search_notes":
             return self._execute_notes_search(arguments)
+
+        if name == "luffy_info":
+            return json.dumps(
+                describe_self(
+                    self.settings,
+                    [s["function"]["name"] for s in self._schemas],
+                ),
+                ensure_ascii=False,
+            )
 
         if self._code is not None and name in CODE_TOOL_NAMES:
             return self._code.execute(name, arguments)

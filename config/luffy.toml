@@ -5,7 +5,7 @@ host = "http://127.0.0.1:11434"
 chat = "qwen3.8:27b"
 embedding = "qwen3-embedding:0.6b"
 # Optional small model for one-line jobs (--command, --suggest); empty = use chat.
-fast = ""
+fast = "qwen3:4b-instruct"
 
 [generation]
 context_length = 16384
@@ -23,6 +23,11 @@ timeout = 15
 [code]
 enabled = true
 extra_roots = []
+# Let Luffy read its own README, example config, source and your config file,
+# so you can ask it how to use or configure itself ("Asking Luffy about Luffy").
+include_self = true
+# Max characters one git command (status, diff, show, log...) may return.
+max_git_chars = 12000
 
 [session]
 enabled = true
@@ -146,6 +151,7 @@ name = "list"
 type = "string"
 description = "List open jiras"
 required = true
+enum = ["list"]
 [[scripts.arguments]]
 name = "member"
 type = "string"

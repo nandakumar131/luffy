@@ -535,6 +535,45 @@ Questions about code take several model round trips, so expect minutes on a larg
 than seconds; with the dotfiles' Alt-Enter you get your prompt back and a notice when it is ready.
 `LUFFY_DEBUG=1` prints each round, tool call and timing to stderr.
 
+### Git (read-only)
+
+The `git` tool lets Luffy read the repository of the project you are in. Ask things like
+"what changed?", "what's staged?", "summarise the last commit", "what did Sam change this week?" or
+"why was `retry.py` last touched?".
+
+| Command | Shows |
+|---|---|
+| `status` | branch and changed files |
+| `diff` | unstaged changes (with `ref`, against that ref; with `ref` and `ref2`, between them) |
+| `staged_diff` | what is staged for the next commit |
+| `show` | one commit with its message and changes (default `HEAD`, the last commit) |
+| `log` | history, newest first; filter by `path`, `author`, `since`, `grep`, `max_count` |
+| `branches` | local and remote branches |
+
+`stat=true` returns just the per-file summary, which Luffy uses first for big changes. It cannot
+modify anything: the commands come from a fixed list with a fixed argument list (no shell), refs are
+validated (no flags, no `ref:path`), your pager, external diff tool, text filters and fsmonitor are
+switched off, and secret-looking files (`.env`, keys, credentials, ...) are left out of every diff.
+`[code] max_git_chars` caps one command's output.
+
+## Asking Luffy about Luffy
+
+Luffy knows its own setup, so you can ask it how to use or configure itself from any directory:
+
+```text
+luffy -p "how do I disable the jira tool?"
+luffy -p "which models am I using and where is my config?"
+luffy -p "how does session memory work, and how do I change the idle time?"
+```
+
+It does this with the `luffy_info` tool, which returns the live facts (version, config path,
+models, which tools and scripts are enabled, notes and code settings, where the README, annotated
+example config and source are), and then reads the relevant part of the README, `config/luffy.toml`,
+`src/luffy/config.py` or your own config with the code tools. Those locations are readable by
+absolute path even when the terminal is not in a project. Nothing else outside your project is:
+the rest of `~/.config`, `~/.ssh` and so on stay off limits. Luffy never edits files; it shows the
+exact TOML to add and the file it belongs in. Set `[code] include_self = false` to turn this off.
+
 ## Terminal context
 
 Luffy knows where you are. Each request carries a short block (not stored in the

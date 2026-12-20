@@ -163,9 +163,14 @@ def execute_script(
         )
 
     try:
+        # Tools must never prompt: no stdin, and a new session so there is no
+        # controlling terminal (fzf, gum and `read </dev/tty` then fail fast
+        # instead of waiting for a keypress until the timeout).
         result = subprocess.run(
             argv,
             shell=False,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
             capture_output=True,
             text=True,
             timeout=script.timeout,

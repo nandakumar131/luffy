@@ -29,8 +29,10 @@ from pathlib import Path
 from typing import Any
 
 from ..config import CodeConfig
+from ..selfinfo import self_roots
+from .gitread import GIT_TOOL, run_git
 
-TOOL_NAMES = ("list_files", "search_code", "read_file")
+TOOL_NAMES = ("list_files", "search_code", "read_file", "git")
 
 # Never read or search these (matched case-insensitively against file names).
 DENY_FILES = (
@@ -41,6 +43,15 @@ DENY_FILES = (
 )
 # ...unless they are obviously templates.
 ALLOW_FILES = ("*.example", "*.sample", "*.template", "*.dist")
+NO_PROJECT = (
+    "No project: the terminal is not inside a git repository (or any project "
+    "directory). Ask the user to cd into the project."
+)
+NO_PROJECT_RELATIVE = (
+    "No project here, so use an absolute path (for Luffy's own files, take "
+    "the paths from the luffy_info tool). Otherwise ask the user to cd into "
+    "the project."
+)
 # Never enter these directories at all.
 DENY_DIRS = (".git", ".ssh", ".aws", ".gnupg", ".kube")
 # Build/dependency noise: skipped when listing and searching outside a git repo.
@@ -197,30 +208,32 @@ class CodeTools:
         self._extra = [
             Path(os.path.expanduser(r)).resolve() for r in cfg.extra_roots
         ]
+        # Luffy's own source/docs and config dir: readable by absolute path
+        # from any directory (see selfinfo).
+        self._self = self_roots() if cfg.include_self else []
 
     @property
     def schemas(self) -> list[dict[str, Any]]:
-        return RO_TOOLS
+        return [*RO_TOOLS, GIT_TOOL]
 
     def begin_request(self, cwd: str | None) -> None:
         """Set the project for the next request and reset its output budget."""
         self._used = 0
         root = project_root(cwd) if cwd else None
         self.root = Path(root) if root else None
-        self.roots = ([self.root] if self.root else []) + self._extra
+        self.roots = ([self.root] if self.root else []) + self._extra + self._self
 
     # -- path handling ------------------------------------------------------
 
     def _resolve(self, raw: Any, default: str = ".") -> tuple[Path | None, str | None]:
         """A safe absolute path inside an allowed root, or (None, reason)."""
-        if self.root is None:
-            return None, (
-                "No project: the terminal is not inside a git repository (or "
-                "any project directory). Ask the user to cd into the project."
-            )
+        if not self.roots:
+            return None, NO_PROJECT
         text = raw if isinstance(raw, str) and raw.strip() else default
         candidate = Path(os.path.expanduser(text))
         if not candidate.is_absolute():
+            if self.root is None:
+                return None, NO_PROJECT_RELATIVE
             candidate = self.root / candidate
         try:
             resolved = candidate.resolve()
@@ -234,11 +247,13 @@ class CodeTools:
         return resolved, None
 
     def _rel(self, path: Path) -> str:
-        for root in self.roots:
+        """Relative to the project for project files, absolute for everything
+        else (Luffy's own files, extra roots), so it can be passed straight back."""
+        if self.root is not None:
             try:
-                return str(path.relative_to(root)) or "."
+                return str(path.relative_to(self.root)) or "."
             except ValueError:
-                continue
+                pass
         return str(path)
 
     def _take(self, text: str) -> str:
@@ -268,9 +283,23 @@ class CodeTools:
                 return self._search_code(arguments)
             if name == "read_file":
                 return self._read_file(arguments)
+            if name == "git":
+                return self._git(arguments)
         except Exception as exc:  # a tool must never take the chat down
             return _error(f"{name} failed: {exc}")
         return _error(f"Unknown tool: {name}")
+
+    def _git(self, args: dict[str, Any]) -> str:
+        if self.root is None:
+            return _error(NO_PROJECT)
+        return run_git(
+            self.root,
+            args,
+            deny_files=DENY_FILES,
+            max_chars=self.cfg.max_git_chars,
+            resolve_path=self._resolve,
+            take=self._take,
+        )
 
     def _tracked_files(self, base: Path) -> list[str] | None:
         """Paths git would show (tracked + untracked, not ignored), relative
@@ -373,8 +402,10 @@ class CodeTools:
         limit = self.cfg.max_search_results
 
         rg = shutil.which("rg")
-        cwd = str(self.root)
-        target = self._rel(base)
+        if self.root is not None and (base == self.root or self.root in base.parents):
+            cwd, target = str(self.root), self._rel(base)
+        else:  # outside the project: search from the directory itself, print absolute paths
+            cwd, target = str(base if base.is_dir() else base.parent), str(base)
         if rg:
             cmd = [
                 rg, "--line-number", "--no-heading", "--color", "never",

@@ -75,10 +75,14 @@ class CodeConfig:
     enabled: bool = True
     # Extra directories the tools may read besides the current project.
     extra_roots: tuple[str, ...] = ()
+    # Let the tools also read Luffy's own source, README, example config and
+    # your config file, so Luffy can answer questions about itself.
+    include_self: bool = True
     # Per call.
     max_read_lines: int = 150
     max_read_chars: int = 8000
     max_file_bytes: int = 1_000_000
+    max_git_chars: int = 12000
     max_search_results: int = 30
     max_list_entries: int = 100
     # Everything returned during one question, so a big codebase cannot fill
@@ -363,12 +367,14 @@ def load_settings(
     code_defaults = CodeConfig()
     code = CodeConfig(
         enabled=bool(code_raw.get("enabled", code_defaults.enabled)),
+        include_self=bool(code_raw.get("include_self", code_defaults.include_self)),
         extra_roots=tuple(
             str(r) for r in code_raw.get("extra_roots", code_defaults.extra_roots)
         ),
         max_read_lines=int(code_raw.get("max_read_lines", code_defaults.max_read_lines)),
         max_read_chars=int(code_raw.get("max_read_chars", code_defaults.max_read_chars)),
         max_file_bytes=int(code_raw.get("max_file_bytes", code_defaults.max_file_bytes)),
+        max_git_chars=int(code_raw.get("max_git_chars", code_defaults.max_git_chars)),
         max_search_results=int(
             code_raw.get("max_search_results", code_defaults.max_search_results)
         ),
