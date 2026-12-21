@@ -8,7 +8,7 @@ import time
 
 from ollama import RequestError, ResponseError
 
-from . import __version__
+from . import __version__, overview, status
 from .agent import Luffy
 from .config import load_settings
 from .config import DEFAULT_CONFIG_PATH
@@ -22,6 +22,7 @@ from prompt_toolkit.key_binding import KeyBindings
 
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.status import Status
 from rich.theme import Theme
 
@@ -48,7 +49,8 @@ HELP = """Commands:
   /model     Show configured models and settings
   /health    Check Ollama and required models
   /tools     Show every tool Luffy can use (built-in and scripts)
-  /clear     Clear this conversation
+  /context   Show this session's terminal context, conversation memory and answers
+  /clear     Clear this session's conversation and terminal context
   /quit      Exit Luffy
 """
 
@@ -150,6 +152,10 @@ def render_stream(stream) -> str:
 
     spinner = Status("[dim]Working...[/]", spinner="dots", console=console)
     spinner.start()
+    # Show what Luffy is doing ("reading cli.py", "git diff", ...).
+    unsubscribe = status.subscribe(
+        lambda text: spinner.update(f"[dim]{escape(text)}...[/]")
+    )
 
     try:
         for part in stream:
@@ -159,6 +165,7 @@ def render_stream(stream) -> str:
             spinner.update(f"[dim]Writing... {words} words \u00b7 {elapsed}s[/]")
     finally:
         # Also reached on Ctrl-C, so a partial answer is kept.
+        unsubscribe()
         spinner.stop()
         if parts:
             console.print(Markdown("".join(parts), code_theme="monokai"))
@@ -339,9 +346,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--clear",
         "--forget",
+        dest="clear",
         action="store_true",
-        help="with --session (or $LUFFY_SESSION): clear that session's saved conversation and exit",
+        help=(
+            "clear this terminal session's saved conversation and this pane's "
+            "terminal context (session from --session or $LUFFY_SESSION), then exit"
+        ),
+    )
+    parser.add_argument(
+        "--context",
+        action="store_true",
+        help="show what Luffy holds for this terminal session (context, conversation, answers), then exit",
     )
     parser.add_argument(
         "--no-context",
@@ -364,6 +381,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "print raw Markdown text without colors or a spinner "
             "(default when stdout is not a terminal)"
         ),
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="check the installation, config, Ollama, models and tools, then exit",
     )
     parser.add_argument(
         "--version",
@@ -425,6 +447,8 @@ def warm_up(which: str) -> int:
     """Load models into memory so the first real request is not a cold start."""
     from ollama import Client
 
+    overview.prune_context(settings)   # housekeeping that rides along with shell startup
+
     client = Client(host=settings.ollama_host, timeout=300)
     models = []
     if which in ("chat", "all"):
@@ -470,6 +494,11 @@ def main() -> None:
     if args.render is not None:
         sys.exit(render_file(args.render))
 
+    if args.doctor:
+        from .doctor import run as run_doctor
+
+        sys.exit(run_doctor())
+
     settings = load_settings()
     if args.no_context:
         settings = dataclasses.replace(
@@ -481,12 +510,17 @@ def main() -> None:
         sys.exit(suggest_only(args.suggest, args.wait))
     if args.warmup:
         sys.exit(warm_up(args.warmup))
-    if args.forget:
-        key = args.session or os.environ.get("LUFFY_SESSION")
+    if args.session:
+        os.environ["LUFFY_SESSION"] = args.session   # one source of truth for the session
+    if args.context:
+        print("\n".join(overview.format_text(overview.collect(settings))))
+        sys.exit(0)
+    if args.clear:
+        key = overview.current_session()
         if not key:
-            print("luffy: --forget needs --session or $LUFFY_SESSION", file=sys.stderr)
+            print("luffy: --clear needs --session or $LUFFY_SESSION", file=sys.stderr)
             sys.exit(2)
-        Luffy(settings, session=key).forget()
+        print(overview.format_clear(overview.clear_context(settings, key)))
         sys.exit(0)
 
     # `-p`, or piped stdin with no -p, means one-shot; otherwise chat.
@@ -548,9 +582,12 @@ def chat(session_key: str | None = None) -> None:
         if command == "/health":
             show_health(agent)
             continue
+        if command == "/context":
+            print("\n".join(overview.format_text(overview.collect(settings))))
+            continue
         if command == "/clear":
-            agent.forget()
-            print("conversation cleared")
+            agent.forget()    # this chat's memory, and the saved session
+            print(overview.format_clear(overview.clear_context(settings, overview.current_session())))
             continue
         if command == "/tools":
             tools = agent.available_tools()

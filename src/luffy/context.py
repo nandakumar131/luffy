@@ -28,6 +28,20 @@ def state_path(cfg: ContextConfig) -> Path:
     return Path(os.environ.get("LUFFY_CONTEXT_FILE") or cfg.file).expanduser()
 
 
+def parse_state(path: Path) -> dict[str, str]:
+    """Parse a state file (``key<TAB>value`` lines); {} if unreadable."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return {}
+    state: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("\t")
+        if sep:
+            state[key] = value
+    return state
+
+
 def read_shell_state(cfg: ContextConfig, now: float | None = None) -> dict[str, str]:
     """Parse the shell's state file (``key<TAB>value`` lines).
 

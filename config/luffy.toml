@@ -20,6 +20,14 @@ max_tool_rounds = 8
 [tools]
 timeout = 15
 
+# read_manual: how a command works, from the manual pages on this machine.
+[manual]
+enabled = true
+max_chars = 8000
+# With no man page, run `<command> --help` (never for dangerous commands).
+help_fallback = true
+timeout = 5
+
 [code]
 enabled = true
 extra_roots = []
@@ -42,11 +50,18 @@ max_age = 1800
 screen_lines = 60
 max_screen_chars = 4000
 
+# Search your Markdown notes (e.g. an Obsidian vault) with the embedding model.
+# Set enabled = true and point paths at your notes folder.
 [notes]
-enabled = true
+enabled = false
 paths = [
-    "/Users/nanda/vault"
+    "~/notes"
 ]
+# save_note / add_todo write only to a "luffy" folder inside the first path above
+# (which must exist), or to write_dir if you set it. Set write = false to turn
+# saving off. See "Saving notes and todos" in the README.
+write = true
+# write_dir = "~/notes/luffy"
 extensions = [".md"]
 exclude_dirs = [
     ".obsidian",
@@ -67,6 +82,10 @@ chunk_max_chars = 4000
 search_limit = 6
 sync_on_startup = true
 
+# Tools: each [[scripts]] entry is a read-only command the model may call.
+# Luffy runs the command directly (no shell) with the arguments below and gives
+# the output to the model. Add your own, set enabled = false to switch one off.
+
 [[scripts]]
 name = "system_info"
 command = ["/usr/bin/uname", "-a"]
@@ -79,82 +98,20 @@ Use this when asked about the current machine, OS, architecture, or kernel.
 name = "date_time"
 command = ["/bin/date"]
 description = """
-Get current date and time. 
+Get current date and time.
 Use this when asked about the current date or time.
 """
 
-[[scripts]]
-name = "todo"
-command = ["~/.dotfiles/bin/todo"]
-description = """
-Get todo items. 
-Use this when asked about todo items.
-This will return all the todo items if no argument is provided.
-Use today as argument when asked about today work or todo items.
-Use review as argument when asked about items to review.
-Use inprogress as argument when asked about inprogress items or current tasks.
-"""
-[[scripts.arguments]]
-name = "tag"
-type = "string"
-description = "filter"
-required = false
-
-[[scripts]]
-name = "pagerduty"
-command = ["~/.dotfiles/bin/pagerduty"]
-enabled=false
-timeout = 30
-description = """
-Get details on pagerduty.
-Use this when asked about current oncall, alert list or open alerts.
-Use oncall as argument when asked about who is oncall.
-Use list as argument when asked about alert list or open alerts.
-Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
-"""
-[[scripts.arguments]]
-name = "arg"
-type = "string"
-description = "sub-commands"
-required = true
-
-[[scripts]]
-name = "rootly"
-command = ["~/.dotfiles/bin/rootly"]
-timeout = 30
-description = """
-Get details on oncall alerts.
-Use this when asked about current oncall, alert list or open alerts.
-Use oncall as argument when asked about who is oncall.
-Use list as argument when asked about alert list or open alerts.
-Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
-"""
-[[scripts.arguments]]
-name = "arg"
-type = "string"
-description = "sub-commands"
-required = true
-
-[[scripts]]
-name = "jira"
-command = ["~/.dotfiles/bin/jira"]
-timeout = 30
-description = """
-Get list of jiras assigned.
-Use this when asked about jira list, open jiras.
-The first argument is always list.
-Pass the member or user name as value to --member option.
-For my jiras use --member value as me
-"""
-[[scripts.arguments]]
-name = "list"
-type = "string"
-description = "List open jiras"
-required = true
-enum = ["list"]
-[[scripts.arguments]]
-name = "member"
-type = "string"
-description = "Owner name"
-required = true
-flag = "--member"
+# Example of a tool with arguments (uncomment and adapt):
+#
+# [[scripts]]
+# name = "disk_usage"
+# command = ["/bin/df"]
+# timeout = 10
+# description = "Show disk usage. Use when asked about free disk space."
+# [[scripts.arguments]]
+# name = "human"
+# type = "boolean"          # string, integer, number or boolean
+# flag = "-h"               # a boolean adds its flag when true
+# description = "Human-readable sizes"
+# required = false

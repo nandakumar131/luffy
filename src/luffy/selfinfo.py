@@ -108,6 +108,12 @@ def describe(settings: Settings, tool_names: list[str]) -> dict[str, Any]:
             "enabled": settings.notes.enabled,
             "paths": list(settings.notes.paths),
             "index": settings.notes.index_path,
+            "write": settings.notes.write,
+            "write_dir": settings.notes.write_dir or "<first notes path>/luffy",
+        },
+        "manual_tool": {
+            "enabled": settings.manual.enabled,
+            "help_fallback": settings.manual.help_fallback,
         },
         "code_tools": {
             "enabled": settings.code.enabled,

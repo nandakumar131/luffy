@@ -36,6 +36,12 @@ class NotesConfig:
     chunk_max_chars: int = 4000
     search_limit: int = 6
     sync_on_startup: bool = True
+    # save_note / add_todo: Luffy may append to files in this folder, never
+    # anywhere else. Empty means a "luffy" folder inside the first notes path
+    # (which must already exist, so a mistyped vault path never creates one).
+    write: bool = True
+    write_dir: str = ""
+
 
 @dataclass(frozen=True, slots=True)
 class ScriptArgument:
@@ -67,6 +73,16 @@ class ContextConfig:
     max_age: int = 1800
     screen_lines: int = 60
     max_screen_chars: int = 4000
+
+
+@dataclass(frozen=True, slots=True)
+class ManualConfig:
+    """read_manual: how a command works, from the manual pages on this machine."""
+    enabled: bool = True
+    max_chars: int = 8000
+    # Without a man page, run `<command> --help` (never through a shell).
+    help_fallback: bool = True
+    timeout: int = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +158,10 @@ class Settings:
 
     code: CodeConfig = field(
         default_factory=CodeConfig
+    )
+
+    manual: ManualConfig = field(
+        default_factory=ManualConfig
     )
 
     scripts: tuple[ScriptConfig, ...] = field(
@@ -326,6 +346,14 @@ def _parse_scripts(
     return tuple(scripts)
 
 
+# Every top-level table load_settings reads (plus [[scripts]]). `luffy --doctor`
+# warns about any other table, which is usually a typo. Keep in sync below.
+KNOWN_SECTIONS = (
+    "ollama", "models", "generation", "agent", "tools", "context", "code",
+    "session", "notes", "manual", "scripts",
+)
+
+
 def load_settings(
         path: Path = DEFAULT_CONFIG_PATH,
 ) -> Settings:
@@ -439,6 +467,17 @@ def load_settings(
                 True,
             )
         ),
+        write=bool(notes_raw.get("write", True)),
+        write_dir=str(notes_raw.get("write_dir", "")),
+    )
+
+    manual_raw = _table(config, "manual")
+    manual_defaults = ManualConfig()
+    manual = ManualConfig(
+        enabled=bool(manual_raw.get("enabled", manual_defaults.enabled)),
+        max_chars=int(manual_raw.get("max_chars", manual_defaults.max_chars)),
+        help_fallback=bool(manual_raw.get("help_fallback", manual_defaults.help_fallback)),
+        timeout=int(manual_raw.get("timeout", manual_defaults.timeout)),
     )
     tool_timeout = int(
         tools.get("timeout", 15)
@@ -470,6 +509,7 @@ def load_settings(
         context=context,
         session=session,
         code=code,
+        manual=manual,
         context_length=int(
             generation.get(
                 "context_length",

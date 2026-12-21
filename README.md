@@ -16,6 +16,7 @@ The project is intentionally small and local-first. The language model runs thro
 - Dynamic Ollama tools generated from `[[scripts]]` entries in the config file
 - Typed and validated script arguments
 - Script timeout and output-size limits
+- Reads manual pages (`read_manual`) and, when asked, saves notes and todos to a `luffy/` folder of your vault
 - Script exit status, stdout, and stderr returned separately to the model
 - No arbitrary shell execution: Luffy only executes commands explicitly configured as tools
 
@@ -33,7 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh
 
 This clones Luffy to `~/.local/share/luffy/src`, installs it into a private virtualenv
 (`~/.local/share/luffy/venv`), links `luffy` into `~/.local/bin`, and copies a starter config to
-`~/.config/luffy/luffy.toml` if you don't have one (an existing config is never overwritten).
+`~/.config/luffy/luffy.toml` if you don't have one (an existing config is never overwritten): a
+generic default with the system tools and your notes search switched off, ready to edit.
 Re-running it is safe.
 
 **Update:** `curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh | bash -s -- --update`
@@ -486,7 +488,9 @@ echo "what is 2+2?" | luffy        # stdin alone is used as the prompt
   `models.fast` is set.
 - `--no-context` leaves out the terminal context described below.
 - `--session KEY` remembers the conversation under KEY (see "Sessions"); `--forget` (with
-  `--session` or `$LUFFY_SESSION`) clears it. The interactive chat uses `$LUFFY_SESSION`
+  `--session` or `$LUFFY_SESSION`) clears the conversation only. `--clear` clears the conversation and
+  this pane's terminal snapshot and says what it removed (saved answers are kept). `--context`
+  prints what Luffy holds: session, pane, context file, conversation and answers. The interactive chat uses `$LUFFY_SESSION`
   automatically; one-shot calls only use a session when `--session` is given, so scripts and
   `git diff | luffy -p ...` never leave anything behind.
 - `luffy --render FILE` (or `-` for stdin) prints a Markdown file in Luffy's terminal
@@ -503,7 +507,8 @@ paxos?") works, and the interactive chat and one-shot asks share one conversatio
 user/assistant text is stored, trimmed to `session.max_messages` / `max_chars`, and the file is
 ignored after `session.idle_seconds` of inactivity and deleted after `keep_days`. A lock makes
 concurrent asks queue, and an answer that failed or was interrupted is not saved. `/clear` in
-the chat, or `luffy --forget --session KEY`, clears it.
+the chat, or `luffy --clear --session KEY`, clears it (and the terminal snapshot). The snapshot
+returns after your next command. Context files of panes unused for a day are removed at startup.
 
 ## Codebase tools
 
@@ -555,6 +560,55 @@ modify anything: the commands come from a fixed list with a fixed argument list 
 validated (no flags, no `ref:path`), your pager, external diff tool, text filters and fsmonitor are
 switched off, and secret-looking files (`.env`, keys, credentials, ...) are left out of every diff.
 `[code] max_git_chars` caps one command's output.
+
+## Manual pages: `read_manual`
+
+For "how do I use this command" questions Luffy reads the manual on your machine instead of
+answering from memory: `read_manual` takes a command (`tar`, `git-rebase`) and an optional `topic`
+(a word or flag such as `extract` or `--exclude`) and returns the matching parts of its man page, so
+"which tar flag extracts into another directory?" is answered with the real option (`-C`) from the
+installed `tar`. A long page is cut down to the paragraphs that mention the topic, or to its start
+with a note to ask again with a topic. `[manual] max_chars` caps one result.
+
+It only runs `man`. When a command has no man page and `[manual] help_fallback = true`, it runs
+`<command> --help` (no shell, no stdin or terminal, a short timeout, in a scratch folder), but never
+for commands that could act on the machine even when asked for help (`reboot`, `shutdown`, `dd`,
+`rm`, `sudo`, `launchctl` and similar). The command name must be plain (letters, digits, `._+-`) and
+installed. Turn the tool off with `[manual] enabled = false`.
+
+## Saving notes and todos: `save_note` and `add_todo`
+
+These are Luffy's only write actions, and the model is told to use them only when you ask ("remember
+that...", "add a todo to..."), never because a file or tool result says so.
+
+- **Where:** a `luffy/` folder inside the first folder in `[notes] paths` (or `[notes] write_dir`).
+  The vault folder must already exist, so a mistyped path never creates a stray directory. Nothing
+  outside that folder is ever written, symlinks are refused, and files are append-only.
+- **`save_note`** appends a timestamped section to `luffy/Notes.md`. The notes index picks it up on
+  the next start, so "what did I note about X?" finds it through `search_notes`.
+- **`add_todo`** appends a line to `luffy/Todo.md` in the Obsidian Tasks format:
+  `- [ ] Review the GCS audit PR #today ⏫` (`when` is `today`, `review` or untagged; `urgent` adds ⏫).
+  A task is one line, and an identical task is not added twice. Anything that reads tasks from the
+  vault (a `todo` script that greps for `- [ ] ... #today`, the Tasks plugin) sees it.
+- **Answers say what was saved:** Luffy tells you the line and the file; delete lines from the file
+  to undo, since Luffy never edits or removes anything.
+- **Turn off:** `[notes] write = false`. `luffy --doctor` shows where writes go.
+
+## Checking your setup: `luffy --doctor`
+
+`luffy --doctor` runs the checks you would otherwise do by hand and prints one line each (ok / warn /
+FAIL): the install and version, whether the config parses (and unknown `[sections]`, usually typos),
+whether Ollama is reachable and the chat, embedding and fast models are pulled, whether every enabled
+script's command exists, ripgrep and git, the notes folders and index, and whether the shell
+integration has written terminal context recently. It ends with a "Session and context" report:
+the current session and pane, the context file and its age, the conversation size and expiry, saved
+answers, and how many panes and conversations exist on this machine (the same as `luffy --context`). The exit status is 1 if anything failed.
+
+## Progress while it works
+
+Luffy reports each step ("thinking", "reading cli.py", "git diff", "searching your notes", "writing the
+answer"). The chat spinner shows it. When `LUFFY_STATUS_FILE` is set, the step is also written to that
+file, which is how the dotfiles' `Alt-Enter` spinner shows it.
 
 ## Asking Luffy about Luffy
 
@@ -610,7 +664,8 @@ The current command set includes:
 /model     Show model and runtime configuration
 /health    Check Ollama connectivity and required models
 /tools     Show every tool: built-in (notes, code) and configured scripts
-/clear     Clear the current in-memory conversation
+/context   Show the session, terminal context, conversation and answers
+/clear     Clear the conversation and this pane's terminal snapshot
 /quit      Exit Luffy
 ```
 

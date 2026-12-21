@@ -8,6 +8,8 @@ from ..config import ScriptConfig, Settings
 from .scripts import execute_script
 from ..notes.search import NotesSearch
 from .code import TOOL_NAMES as CODE_TOOL_NAMES, CodeTools
+from .manual import TOOL_NAMES as MANUAL_TOOL_NAMES, ManualTools
+from .vault import TOOL_NAMES as VAULT_TOOL_NAMES, VaultTools
 from ..selfinfo import describe as describe_self
 
 NOTES_TOOL = {
@@ -79,6 +81,8 @@ class ToolRegistry:
 
         self._notes_search: NotesSearch | None = None
         self._code: CodeTools | None = None
+        self._manual: ManualTools | None = None
+        self._vault: VaultTools | None = None
 
         self._schemas.append(LUFFY_INFO_TOOL)
 
@@ -88,6 +92,14 @@ class ToolRegistry:
         if settings.code.enabled:
             self._code = CodeTools(settings.code)
             self._schemas.extend(self._code.schemas)
+
+        if settings.manual.enabled:
+            self._manual = ManualTools(settings.manual)
+            self._schemas.extend(self._manual.schemas)
+
+        if settings.notes.write and (settings.notes.paths or settings.notes.write_dir):
+            self._vault = VaultTools(settings.notes)
+            self._schemas.extend(self._vault.schemas)
 
         for script in settings.scripts:
             if not script.enabled:
@@ -182,7 +194,7 @@ class ToolRegistry:
         """(name, description, source) for every tool the model is given;
         source is 'built-in' or 'script'. Built from the same schemas that are
         sent to the model, so it cannot drift from what is really available."""
-        builtin = {"search_notes", "luffy_info", *CODE_TOOL_NAMES}
+        builtin = {"search_notes", "luffy_info", *CODE_TOOL_NAMES, *MANUAL_TOOL_NAMES, *VAULT_TOOL_NAMES}
         return [
             (
                 schema["function"]["name"],
@@ -219,6 +231,12 @@ class ToolRegistry:
 
         if self._code is not None and name in CODE_TOOL_NAMES:
             return self._code.execute(name, arguments)
+
+        if self._manual is not None and name in MANUAL_TOOL_NAMES:
+            return self._manual.execute(name, arguments)
+
+        if self._vault is not None and name in VAULT_TOOL_NAMES:
+            return self._vault.execute(name, arguments)
 
         script = self._scripts.get(name)
 
