@@ -71,8 +71,11 @@ def describe_call(name: str, arguments: dict[str, Any]) -> str:
         return "checking my own setup"
     if name == "read_manual":
         return f"reading the manual for {_short(arguments.get('command'))}"
+    if name == "list_notes":
+        return "looking through your saved notes"
     if name == "save_note":
-        return "saving a note"
+        topic = str(arguments.get("file") or "").strip()
+        return f"saving a note to {_short(topic)}" if topic else "saving a note"
     if name == "add_todo":
         return "adding a todo"
     return f"running {name}"

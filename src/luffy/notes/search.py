@@ -62,6 +62,7 @@ class NotesSearch:
         response = self.client.embed(
             model=self.settings.embedding_model,
             input=query,
+            options={"num_ctx": self.settings.embedding_context_length},
         )
 
         query_embedding = (

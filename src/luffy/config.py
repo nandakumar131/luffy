@@ -133,6 +133,10 @@ class Settings:
 
     context_length: int = 16384
     fast_context_length: int = 4096
+    # Context for the embedding model. Without it Ollama loads the model at its
+    # maximum (32768 tokens, ~5 GB for a 0.6B model). A note chunk is at most
+    # notes.chunk_max_chars / 2 tokens, so keep this above that.
+    embedding_context_length: int = 4096
     # How long Ollama keeps a model in memory after a request. Its own default
     # (5 minutes) means a cold start, often 10+ seconds, after a short pause.
     keep_alive: str = "30m"
@@ -502,6 +506,9 @@ def load_settings(
             "qwen3-embedding:0.6b",
         ),
         fast_model=str(models.get("fast", "")),
+        embedding_context_length=int(
+            generation.get("embedding_context_length", 4096)
+        ),
         fast_context_length=int(
             generation.get("fast_context_length", 4096)
         ),

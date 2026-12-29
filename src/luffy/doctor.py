@@ -53,7 +53,7 @@ def _command_problem(command: tuple[str, ...]) -> str | None:
     """Why a script's command cannot run, or None when it looks fine."""
     if not command:
         return "no command configured"
-    first = os.path.expanduser(command[0])
+    first = os.path.expandvars(os.path.expanduser(command[0]))
     if "/" in first:
         if not os.path.exists(first):
             return f"{first} does not exist"
@@ -165,7 +165,7 @@ def _check_tools(r: _Report, settings: Settings) -> None:
 
 
 def _check_vault_write(r: _Report, settings: Settings) -> None:
-    """save_note / add_todo: where they would write, and whether that can work."""
+    """save_note / add_todo / list_notes: where they would write, and whether that can work."""
     from .tools.vault import VaultTools
 
     if not settings.notes.write:
@@ -221,11 +221,37 @@ def _check_runtime(r: _Report, settings: Settings) -> None:
         r.line(OK if ok else WARN, f"{label} folder {raw}", "writable" if ok else "not writable")
 
 
+def _check_tokens(r: _Report, settings: Settings, data: dict) -> None:
+    """Is the context window big enough for what the caps let into it?"""
+    tok = data.get("tokens") or {}
+    window = settings.context_length
+    fixed = tok.get("fixed")
+    if fixed:
+        # Worst case for one ask: instructions + history + tool results + room for the answer.
+        worst = fixed + settings.session.max_chars // 4 + settings.code.request_budget_chars // 4 + 2000
+        if worst > window:
+            r.line(WARN, f"the caps can add up to about {worst:,} tokens, more than the {window:,} window",
+                   "raise [generation] context_length or lower [session] max_chars / [code] request_budget_chars")
+        else:
+            r.line(OK, f"the caps fit the window (worst case about {worst:,} of {window:,} tokens)")
+    last = (tok.get("usage") or {}).get("last")
+    if last:
+        pct = last["peak"] * 100 // max(last["window"], 1)
+        if pct >= 95:
+            r.line(WARN, f"the last ask filled {pct}% of the context window",
+                   "Ollama drops the oldest text when a request is full: raise context_length or lower the caps")
+        elif pct >= 80:
+            r.line(WARN, f"the last ask used {pct}% of the context window", "close to the limit")
+        else:
+            r.line(OK, f"the last ask used {pct}% of the context window")
+
+
 def _check_session(r: _Report, settings: Settings) -> None:
     r.section("Session and context")
     data = overview.collect(settings)
     for line in overview.format_text(data):
         print(f"  {line}")
+    _check_tokens(r, settings, data)
     if not settings.context.enabled:
         return
     ctx = data["context"]

@@ -82,12 +82,49 @@ def _memory(settings: Settings, key: str, now: float) -> dict[str, Any]:
     users = [m["content"] for m in messages if isinstance(m, dict) and m.get("role") == "user"]
     age = now - stat.st_mtime
     info.update(
+        chars=sum(len(str(m.get("content") or "")) for m in messages if isinstance(m, dict)),
         messages=len(messages),
         size=stat.st_size,
         age=age,
         expires_in=settings.session.idle_seconds - age,
         last_question=" ".join(users[-1].split())[:70] if users else "",
     )
+    return info
+
+
+def _k(tokens: int) -> str:
+    return f"{tokens / 1000:.1f}K" if tokens >= 1000 else str(tokens)
+
+
+def fixed_tokens(settings: Settings) -> int | None:
+    """Estimate of what every ask starts with: the instructions and the tool list
+    (about four characters per token). None if it cannot be worked out."""
+    try:
+        from ollama import Client
+
+        from .agent import SYSTEM_PROMPT
+        from .tools.registry import ToolRegistry
+
+        registry = ToolRegistry(settings, Client(host=settings.ollama_host))
+        return (len(SYSTEM_PROMPT) + len(json.dumps(registry.schemas))) // 4
+    except Exception:
+        return None
+
+
+def _tokens(settings: Settings, key: str | None, memory: dict[str, Any] | None) -> dict[str, Any]:
+    """The context window, what the next ask starts with, and what Ollama measured."""
+    info: dict[str, Any] = {
+        "window": settings.context_length,
+        "model": settings.chat_model,
+        "fixed": fixed_tokens(settings),
+        "conversation": None,
+        "usage": None,
+    }
+    if memory and memory.get("exists"):
+        # An expired conversation is not re-sent: the next ask starts fresh.
+        info["conversation"] = 0 if memory["expires_in"] <= 0 else memory.get("chars", 0) // 4
+    if key and settings.session.enabled:
+        info["usage"] = SessionStore(settings.session, key).load_usage()
     return info
 
 
@@ -112,6 +149,7 @@ def collect(settings: Settings, now: float | None = None) -> dict[str, Any]:
     # Conversation memory and saved answers for this session.
     if key and settings.session.enabled:
         data["memory"] = _memory(settings, key, now)
+    data["tokens"] = _tokens(settings, key, data.get("memory"))
     answers = _answers_root() / key if key else None
     if answers is not None:
         files = sorted(answers.glob("*.md"), key=lambda p: p.stat().st_mtime) if answers.is_dir() else []
@@ -191,6 +229,31 @@ def format_text(data: dict[str, Any]) -> list[str]:
                          f"last used {ago(mem['age'])} ago · {expiry}")
             if mem["last_question"]:
                 lines.append(f"               last question: {mem['last_question']}")
+
+    tok = data.get("tokens")
+    if tok:
+        lines.append(f"tokens         context window {tok['window']:,} per ask ({tok['model']}); every ask "
+                     "resends the instructions, the saved conversation and tool results")
+        start = [f"{_k(tok['fixed'])} instructions and tools"] if tok["fixed"] else []
+        if tok["conversation"] is not None:
+            start.append(f"{_k(tok['conversation'])} conversation")
+        if start:
+            total = (tok["fixed"] or 0) + (tok["conversation"] or 0)
+            lines.append(f"               next ask starts at about {_k(total)} "
+                         f"({total * 100 // tok['window']}% of the window): {' + '.join(start)}  [estimate]")
+        use = tok["usage"]
+        if use and use.get("last"):
+            last = use["last"]
+            pct = last["peak"] * 100 // max(last["window"], 1)
+            rounds = f"{last['rounds']} model call{'s' if last['rounds'] != 1 else ''}"
+            lines.append(f"               last ask      {last['read']:,} read + {last['written']:,} written "
+                         f"over {rounds} · fullest call {last['peak']:,} tokens = {pct}% of the "
+                         f"{last['window']:,} window · {ago(max(0, time.time() - last['time']))} ago  [measured]")
+            lines.append(f"               this session  {use['asks']} ask{'s' if use['asks'] != 1 else ''} · "
+                         f"{use['tokens_read']:,} tokens read · {use['tokens_written']:,} written · "
+                         f"fullest call ever {use['peak_ever']:,}  (text re-read in later rounds counts again)")
+        elif data.get("session"):
+            lines.append("               no measurements yet: they are recorded from the next ask in this session")
 
     ans = data.get("answers")
     if ans is not None:

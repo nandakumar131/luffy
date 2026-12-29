@@ -8,8 +8,21 @@ embedding = "qwen3-embedding:0.6b"
 fast = "qwen3:4b-instruct"
 
 [generation]
+# Tokens ONE request may use: instructions, tool list, terminal context, the
+# saved conversation (session.max_chars), tool results (code.request_budget_chars)
+# and the answer. It is per request, not per session. If a request outgrows it,
+# Ollama silently drops the oldest text. A bigger window costs little memory on
+# the default model but every token actually sent costs prompt-processing time.
 context_length = 16384
+# The small model for install hints and --command (see [models] fast).
+fast_context_length = 4096
+# The embedding model. Without this Ollama loads it at its maximum (~5 GB for a
+# 0.6B model). Keep it above notes.chunk_max_chars / 2.
+embedding_context_length = 4096
 temperature = 0.2
+# Let the model reason before answering: slower (a hard question can take 2 to 3
+# times as long) and often better. Per ask: luffy --think / --no-think, the
+# LUFFY_THINK=1 environment variable, or /think in the chat. Those override this.
 think = false
 # How long Ollama keeps a model loaded after a request.
 keep_alive = "30m"

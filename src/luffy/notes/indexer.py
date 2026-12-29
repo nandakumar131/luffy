@@ -156,6 +156,7 @@ class NotesIndexer:
         response = self.client.embed(
             model=self.settings.embedding_model,
             input=inputs,
+            options={"num_ctx": self.settings.embedding_context_length},
         )
 
         for index, (chunk, embedding) in enumerate(

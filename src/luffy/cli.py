@@ -49,6 +49,7 @@ HELP = """Commands:
   /model     Show configured models and settings
   /health    Check Ollama and required models
   /tools     Show every tool Luffy can use (built-in and scripts)
+  /think     Turn thinking on or off for this chat: /think on, /think off, or just /think to flip it
   /context   Show this session's terminal context, conversation memory and answers
   /clear     Clear this session's conversation and terminal context
   /quit      Exit Luffy
@@ -361,6 +362,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="show what Luffy holds for this terminal session (context, conversation, answers), then exit",
     )
     parser.add_argument(
+        "--think",
+        action="store_true",
+        help=(
+            "let the model reason before it answers: slower, often better on hard "
+            "questions (overrides generation.think; also LUFFY_THINK=1)"
+        ),
+    )
+    parser.add_argument(
+        "--no-think",
+        action="store_true",
+        help="turn thinking off for this run (overrides generation.think and LUFFY_THINK)",
+    )
+    parser.add_argument(
         "--no-context",
         action="store_true",
         help="do not add terminal context (cwd, git, last command, screen) to the request",
@@ -450,14 +464,23 @@ def warm_up(which: str) -> int:
     overview.prune_context(settings)   # housekeeping that rides along with shell startup
 
     client = Client(host=settings.ollama_host, timeout=300)
-    models = []
+    # (model, context length). The context length must match what real requests
+    # ask for: Ollama reloads a model whose loaded context differs, and a model
+    # loaded without one gets its maximum (hundreds of thousands of tokens, tens
+    # of GB), which would waste the memory and the preload.
+    models: list[tuple[str, int]] = []
     if which in ("chat", "all"):
-        models.append(settings.chat_model)
+        models.append((settings.chat_model, settings.context_length))
     if which in ("fast", "all") and settings.fast_model:
-        models.append(settings.fast_model)
+        models.append((settings.fast_model, settings.fast_context_length))
     try:
-        for model in dict.fromkeys(models):
-            client.generate(model=model, prompt="", keep_alive=settings.keep_alive)
+        for model, num_ctx in dict.fromkeys(models):
+            client.generate(
+                model=model,
+                prompt="",
+                keep_alive=settings.keep_alive,
+                options={"num_ctx": num_ctx},
+            )
     except Exception as exc:
         print(f"luffy: warmup failed: {exc}", file=sys.stderr)
         return 1
@@ -486,6 +509,20 @@ def one_shot(args: argparse.Namespace) -> int:
     return ask(agent, text, plain)
 
 
+def think_override(flag_on: bool, flag_off: bool) -> bool | None:
+    """Thinking for this run: --think / --no-think win, then $LUFFY_THINK, else the config."""
+    if flag_on:
+        return True
+    if flag_off:
+        return False
+    value = os.environ.get("LUFFY_THINK", "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
 def main() -> None:
     global settings
     args = parse_args()
@@ -500,6 +537,12 @@ def main() -> None:
         sys.exit(run_doctor())
 
     settings = load_settings()
+    if args.think and args.no_think:
+        print("luffy: --think and --no-think cannot be used together", file=sys.stderr)
+        sys.exit(2)
+    think = think_override(args.think, args.no_think)
+    if think is not None:
+        settings = dataclasses.replace(settings, think=think)
     if args.no_context:
         settings = dataclasses.replace(
             settings,
@@ -531,6 +574,7 @@ def main() -> None:
 
 
 def chat(session_key: str | None = None) -> None:
+    global settings
     session = create_prompt_session()
     agent = Luffy(settings, session=session_key)
     if settings.notes.enabled and settings.notes.sync_on_startup:
@@ -578,6 +622,19 @@ def chat(session_key: str | None = None) -> None:
             continue
         if command == "/model":
             show_model()
+            continue
+        if command.split()[0] == "/think":
+            arg = command.split()[1] if len(command.split()) > 1 else ""
+            if arg not in ("", "on", "off"):
+                console.print("[red]usage: /think [on|off][/]")
+                continue
+            now = (not agent.settings.think) if not arg else arg == "on"
+            agent.settings = dataclasses.replace(agent.settings, think=now)
+            settings = agent.settings
+            console.print(
+                "[cyan]thinking on[/]: Luffy reasons before answering (slower)" if now
+                else "[cyan]thinking off[/]"
+            )
             continue
         if command == "/health":
             show_health(agent)

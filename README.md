@@ -576,7 +576,7 @@ for commands that could act on the machine even when asked for help (`reboot`, `
 `rm`, `sudo`, `launchctl` and similar). The command name must be plain (letters, digits, `._+-`) and
 installed. Turn the tool off with `[manual] enabled = false`.
 
-## Saving notes and todos: `save_note` and `add_todo`
+## Saving notes and todos: `save_note`, `add_todo` and `list_notes`
 
 These are Luffy's only write actions, and the model is told to use them only when you ask ("remember
 that...", "add a todo to..."), never because a file or tool result says so.
@@ -584,15 +584,61 @@ that...", "add a todo to..."), never because a file or tool result says so.
 - **Where:** a `luffy/` folder inside the first folder in `[notes] paths` (or `[notes] write_dir`).
   The vault folder must already exist, so a mistyped path never creates a stray directory. Nothing
   outside that folder is ever written, symlinks are refused, and files are append-only.
-- **`save_note`** appends a timestamped section to `luffy/Notes.md`. The notes index picks it up on
-  the next start, so "what did I note about X?" finds it through `search_notes`.
+- **`save_note`** appends a timestamped section to `luffy/Notes.md`, or to a topic file when it is given
+  `file` (`Raft`, `HDFS upgrade`). An existing file is matched without regard to case and appended to;
+  otherwise a new one is created with a `# Title` header. The notes index picks it up on the next
+  start, so "what did I note about X?" finds it through `search_notes`.
+- **`list_notes`** (read-only) lists the files in the `luffy/` folder with size, date and first heading,
+  so the model checks what exists before choosing a file. The rule it follows: quick or one-off notes go
+  to `Notes.md`; a note that belongs to a topic is appended to that topic's file if there is one; a new
+  file is created only when you ask for a named file or the note clearly starts a new topic. It never
+  creates files unless you asked it to save something.
+- **File names:** plain names only (letters, digits, spaces, `-`, `_`, `.`; at most 60 characters; no
+  folders or leading dots). The folder is flat and holds at most 200 files. `save_note` cannot write
+  `Todo.md` and `add_todo` cannot write `Notes.md`; each has its own tool.
 - **`add_todo`** appends a line to `luffy/Todo.md` in the Obsidian Tasks format:
   `- [ ] Review the GCS audit PR #today ⏫` (`when` is `today`, `review` or untagged; `urgent` adds ⏫).
+  With `file` it goes to a project file instead of `Todo.md`.
   A task is one line, and an identical task is not added twice. Anything that reads tasks from the
   vault (a `todo` script that greps for `- [ ] ... #today`, the Tasks plugin) sees it.
 - **Answers say what was saved:** Luffy tells you the line and the file; delete lines from the file
   to undo, since Luffy never edits or removes anything.
 - **Turn off:** `[notes] write = false`. `luffy --doctor` shows where writes go.
+
+## Thinking mode
+
+`[generation] think = true` makes the chat model reason before it answers. It is off by default
+because it makes hard questions slower and never shows the reasoning; on the 27B model a trivial
+question went from 3 s to 7 s and a real reasoning question from 41 s to 100 s. Turn it on for one ask
+instead: `luffy --think -p "..."` (or `--no-think` to force it off), `LUFFY_THINK=1` in the
+environment, or `/think [on|off]` inside the interactive chat. The flags beat the environment
+variable, which beats the config file. Install hints on the fast model are never affected. In the
+dotfiles, an `Alt-Enter` line that starts with `/think ` asks with thinking on, and `lreview` does by
+default.
+
+## Token use and the context window
+
+`generation.context_length` is the size of the model's window **for one ask**, in tokens (about four
+characters each), not for a session. Every ask sends the instructions and tool list (about 4K tokens),
+the saved conversation of the session (up to `session.max_chars`), the terminal context, your
+question, and whatever the tools return during the ask (up to `code.request_budget_chars` for code
+and git), and the answer has to fit as well. When a request outgrows the window Ollama silently drops
+the oldest text, which includes the instructions.
+
+`luffy --doctor`, `luffy --context` and `/context` show, for the current session:
+
+- the window size and what the next ask starts at (estimated: instructions and tools plus the saved
+  conversation, at four characters per token);
+- the last ask as **measured by Ollama**: tokens read and written, how many model calls it took (a
+  tool call means another call), and the fullest single call as a share of the window;
+- totals for the session: asks, tokens read and written, and the fullest call ever. "Read" counts a
+  prompt again in every call, so a long tool loop reads more than the text it contains.
+
+The numbers are kept in `<sessions dir>/<key>.usage` next to the conversation, recorded after each
+completed ask that has a session (one-shot `luffy -p` without `--session` records nothing), and removed
+by `--clear` and `/clear`. The doctor warns when the configured caps can add up to more than the window,
+and when the last ask used 80% or more of it. Each extra 1,000 tokens an ask really sends costs about
+14 seconds of prompt processing on a 27B model, so a bigger window is free until it is filled.
 
 ## Checking your setup: `luffy --doctor`
 
@@ -601,8 +647,9 @@ FAIL): the install and version, whether the config parses (and unknown `[section
 whether Ollama is reachable and the chat, embedding and fast models are pulled, whether every enabled
 script's command exists, ripgrep and git, the notes folders and index, and whether the shell
 integration has written terminal context recently. It ends with a "Session and context" report:
-the current session and pane, the context file and its age, the conversation size and expiry, saved
-answers, and how many panes and conversations exist on this machine (the same as `luffy --context`). The exit status is 1 if anything failed.
+the current session and pane, the context file and its age, the conversation size and expiry, token
+use (below), saved answers, and how many panes and conversations exist on this machine (the same as
+`luffy --context`). The exit status is 1 if anything failed.
 
 ## Progress while it works
 

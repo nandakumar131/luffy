@@ -37,10 +37,10 @@ def _valid_type(
 def _expand_command(
         command: tuple[str, ...],
 ) -> list[str]:
+    # "~" and "$VAR" / "${VAR}" are expanded (config values only, never model
+    # arguments), so a script path can come from the environment.
     return [
-        os.path.expanduser(part)
-        if part.startswith("~")
-        else part
+        os.path.expandvars(os.path.expanduser(part))
         for part in command
     ]
 

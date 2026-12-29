@@ -38,6 +38,9 @@ class SessionStore:
         self.dir = Path(cfg.dir).expanduser()
         self.path = self.dir / f"{self.key}.json"
         self.lock_path = self.dir / f"{self.key}.lock"
+        # Token counts Ollama reported, kept beside the conversation. Not ".json",
+        # so nothing that lists conversations mistakes it for one.
+        self.usage_path = self.dir / f"{self.key}.usage"
 
     @contextmanager
     def locked(self) -> Iterator[None]:
@@ -93,16 +96,52 @@ class SessionStore:
         os.replace(tmp, self.path)
 
     def clear(self) -> None:
+        for path in (self.path, self.usage_path):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+
+    def load_usage(self) -> dict[str, Any] | None:
         try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
+            data = json.loads(self.usage_path.read_text())
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def record_usage(self, rounds: list[tuple[int, int]], window: int, model: str,
+                     now: float | None = None) -> None:
+        """Add one finished ask. ``rounds`` is (prompt tokens, answer tokens) for each
+        model call the ask made (a tool call means another round); the prompt count
+        is the whole prompt, so it includes text re-read from the previous round."""
+        if not rounds:
+            return
+        data = self.load_usage() or {}
+        read = sum(p for p, _ in rounds)
+        written = sum(c for _, c in rounds)
+        peak = max(p + c for p, c in rounds)
+        data["asks"] = int(data.get("asks", 0)) + 1
+        data["tokens_read"] = int(data.get("tokens_read", 0)) + read
+        data["tokens_written"] = int(data.get("tokens_written", 0)) + written
+        data["peak_ever"] = max(int(data.get("peak_ever", 0)), peak)
+        data["last"] = {
+            "time": time.time() if now is None else now,
+            "rounds": len(rounds),
+            "read": read,
+            "written": written,
+            "peak": peak,
+            "window": window,
+            "model": model,
+        }
+        tmp = self.usage_path.with_suffix(".usage.tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, self.usage_path)
 
     def prune_old(self, now: float | None = None) -> None:
         """Delete session files nobody has used for ``keep_days``."""
         now = time.time() if now is None else now
         limit = self.cfg.keep_days * 86400
-        for file in self.dir.glob("*.json"):
+        for file in [*self.dir.glob("*.json"), *self.dir.glob("*.usage")]:
             try:
                 if now - file.stat().st_mtime > limit:
                     file.unlink()
